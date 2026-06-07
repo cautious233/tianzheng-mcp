@@ -1,0 +1,9 @@
+[project]
+name = "tianzheng-mcp"
+version = "1.0.0"
+description = "天正 T30 MCP Server — LISP API 建筑制图"
+requires-python = ">=3.12"
+dependencies = ["mcp>=1.0.0", "pywin32>=306"]
+
+[tool.poetry]
+package-mode = false
