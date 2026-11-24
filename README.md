@@ -1,238 +1,74 @@
-# Tianzheng T30 MCP Server
+# 天正建筑 T20 V9 MCP
 
-[中文](#中文介绍)
+在 Windows 登录桌面上，通过 MCP 驱动已打开的天正建筑 T20 V9。支持从同一台电脑调用，也支持从另一台电脑通过已有的 SSH 连接使用。墙、柱、门窗、楼梯、房间、梁和楼板可在天正中继续编辑。
 
----
+本项目是 [fanbingqian/tianzheng-mcp](https://github.com/fanbingqian/tianzheng-mcp) 的 MIT 许可分支。v1.1.0 基于上游提交 `4388e16`，适配中文天正建筑 T20 V9 和 AutoCAD 2024（64 位）。其他天正版本及其他 AutoCAD 宿主尚待验证。
 
-English description first for international audience.
+## 可以做什么
 
-## Overview
-
-**Tianzheng T30 MCP Server** bridges AI Agents (via the Model Context Protocol) to **Autodesk AutoCAD with 天正 T20/T30** — the leading architectural CAD plugin in China. It exposes 19+ architectural drawing tools as MCP tools, enabling LLM-powered agents to programmatically draw walls, columns, doors, windows, stairs, slabs, beams, grids, dimensions, and room labels using 天正's native LISP API.
-
-## Architecture
-
-```
-AI Agent (Hermes / Claude Code / Codex CLI)
-       │
-       │  MCP (stdio)
-       ▼
-Tianzheng MCP Server (Python)
-  ┌─────────────────────────────┐
-  │  server.py  ←─ 19 tools    │
-  │       │                     │
-  │  utils.py  ← COM dispatch  │
-  └──────────┬──────────────────┘
-             │  pywin32 (COM)
-             ▼
-      AutoCAD + 天正 TArch T30
-  ┌─────────────────────────────┐
-  │  SendCommand() → LISP eval  │
-  │  dwall, TGColumn, TStair... │
-  └─────────────────────────────┘
-```
-
-## Tools (19 total)
-
-| Category | Tools | Description |
+| 任务 | MCP 工具 | 支持范围 |
 |---|---|---|
-| **Status** | `tarch_status`, `eval_lisp` | Check 天正 T30 load status, execute arbitrary LISP |
-| **Walls** | `wall_create`, `wall_create_rect` | Create straight or rectangular walls via dwall |
-| **Columns** | `column_create`, `column_create_grid` | Single column or grid-aligned column array |
-| **Doors/Windows** | `door_insert`, `window_insert` | Insert 天正 doors and windows on walls |
-| **Grid** | `axis_create` | Create structural axis grid |
-| **Stairs** | `stair_create` | Straight/double/triple-run stairs |
-| **Slab** | `slab_create` | Slab from polygon points |
-| **Beam** | `beam_create` | Beam between two points |
-| **Room** | `room_create` | Auto-detect enclosed wall region as room |
-| **Annotation** | `dimension_create`, `text_create` | Dimension lines and text labels |
-| **Layers/View** | `layer_create`, `zoom_extents`, `list_entities` | Layer management, zoom, entity query |
+| 墙 | `wall_create`、`wall_create_rect` | 连续直墙、矩形围合，检查墙体中心线覆盖 |
+| 柱 | `column_create`、`column_create_grid` | 单根矩形柱、按正交轴网布柱 |
+| 门窗 | `door_insert`、`window_insert` | 在模型空间中已有的天正直墙上插入普通门窗 |
+| 轴网、尺寸、文字 | `axis_create`、`dimension_create`、`text_create` | 带轴号的正交轴网、连续尺寸和单行文字。轴线和轴号用 CAD 线、圆及文字组成 |
+| 楼梯 | `stair_create` | 直跑、双跑折返和 U 形三跑，可指定插入点、梯段宽、总踢面数、总水平踏面长度及层高 |
+| 房间 | `room_detect`、`room_create` | 按当前模型空间的墙和门窗搜索封闭房间，读取面积、周长、房名及房号，按室内一点命名 |
+| 梁板 | `beam_create`、`slab_create` | 水平等截面梁，以及由一个无自交多边形围合、厚度向下的水平楼板，支持凹形轮廓 |
+| 状态和通用操作 | `tarch_status`、`list_entities`、`layer_create`、`zoom_extents`、`eval_lisp` | 检查连接、查询图元、图层和视图操作，以及在当前图纸运行 AutoLISP |
 
-## Prerequisites
+输入坐标使用世界坐标系（WCS），尺寸和标高以毫米计。写操作请打开可写 DWG 并切到模型空间。搜索房间会调用天正的中文“搜索房间”对话框，更新当前平面的房间对象。
 
-- Windows 10/11 (AutoCAD COM requires Windows)
-- AutoCAD 2020–2025 with 天正 T20 v7–T30 V1 (or compatible)
-- Python 3.12+
-- AutoCAD must be running (the server connects to a running instance)
+## Windows 安装
 
-## Installation
+在当前 Windows 用户自己的目录中放置仓库，用这个用户登录桌面并运行天正。下面的命令使用 PowerShell 和 64 位 Python 3.12 或更高版本。
 
-```bash
-git clone https://github.com/fanbingqian/tianzheng-mcp.git
+```powershell
+git clone https://github.com/cautious233/tianzheng-mcp.git
 cd tianzheng-mcp
-python -m venv .venv
-source .venv/Scripts/activate  # Windows
-pip install -e .
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "mcp>=1,<2" "pywin32>=306"
+.\.venv\Scripts\python.exe register_desktop.py
 ```
 
-Or with uv:
+隔离公网的工作站可在可联网的机器上下载仓库及对应 Windows x64、Python 版本的 wheels，再传入工作站，用 `pip install --no-index --find-links <wheel目录> mcp pywin32` 安装。CAD 操作通过本机 COM 完成。仓库中的两个 DWG 是生成矩形柱和等截面梁所需的单构件模板。
 
-```bash
-uv sync
-```
+默认天正安装目录为 `C:\Tangent\TArchT20V9`。自定义目录可在 Windows 用户环境变量中设置 `TARCH_T20_HOME`，随后重新登录 Windows。桌面任务以当前登录用户权限运行。建议把仓库和虚拟环境保存在仅该用户可写的位置。`eval_lisp` 能在当前图纸执行代码，应只向可信任的 MCP 客户端开放。
 
-## Usage
+## 配置 MCP 客户端
 
-### Standalone test
-
-```bash
-python test_connect.py
-```
-
-### With MCP host (Hermes, Claude Code, etc.)
-
-Add to your MCP client config:
+将以下条目加入 MCP 客户端配置，用本机仓库的绝对路径替换示例路径。
 
 ```json
 {
   "mcpServers": {
     "tianzheng": {
-      "command": "C:/path/to/tianzheng-mcp/.venv/Scripts/python.exe",
-      "args": ["-m", "src.server"]
+      "command": "C:/CAD/tianzheng-mcp/.venv/Scripts/python.exe",
+      "args": ["C:/CAD/tianzheng-mcp/src/bridge.py"]
     }
   }
 }
 ```
 
-### Example: drawing a room
-
-An AI Agent can call:
-
-```
-tarch_status                         → check connection
-axis_create bays=[3600,3600] depths=[4800]  → create 2×1 grid
-wall_create_rect x=0 y=0 width=7200 depth=4800  → draw outer walls
-column_create_grid origin_x=0 origin_y=0 bays=[3600,3600] depths=[4800]  → add columns
-door_insert wall_x=3600 wall_y=0 width=900  → insert door on south wall
-window_insert wall_x=1800 wall_y=4800 width=1500  → insert window on north wall
-room_create x=1800 y=2400 name="Living Room"  → label room
-```
-
-## Implementation Notes
-
-The server communicates with AutoCAD via **win32com** (`gencache.EnsureDispatch`). LISP code is sent through `Document.SendCommand()`. Results are marshaled via temporary files in AutoCAD's temp directory — a reliable pattern that avoids COM marshalling issues with complex return values.
-
-The LISP templates target 天正's internal commands:
-- `dwall` — programmatic wall creation (from DWALL.lsp)
-- `TGColumn`, `TGInsertWindow`, `TGInsertDoor` — column/window/door insertion
-- `-T71_TAxisGrid` — axis grid creation
-- `TStair`, `TSlab`, `TBeam`, `TSpArea` — stair, slab, beam, room commands
-
-## License
-
-MIT
-
----
-
-# 中文介绍
-
-## 概述
-
-**天正 T30 MCP Server** 是一个 MCP（Model Context Protocol）服务器，将 AI Agent 与 **天正 T20/T30** 建筑制图插件连接起来。它通过天正原生的 LISP API，暴露 19 个建筑绘图工具，让 AI 驱动的编程助手可以程序化地绘制墙体、柱子、门窗、楼梯、楼板、梁、轴网、尺寸标注和房间标签。
-
-## 架构
-
-```
-AI Agent (Hermes / Claude Code / Codex CLI)
-       │
-       │  MCP (stdio 协议)
-       ▼
-┌─────────────── 天正 MCP Server ───────────────┐
-│  server.py  ←  19 个工具                       │
-│  utils.py   ←  COM 分发层 (win32com)          │
-└───────────────────┬───────────────────────────┘
-                    │  SendCommand() → LISP
-                    ▼
-       AutoCAD + 天正 TArch T30
-       dwall, TGColumn, TStair ... 天正原生命令
-```
-
-## 工具列表（19 个）
-
-| 分类 | 工具 | 说明 |
-|---|---|---|
-| **状态** | `tarch_status`, `eval_lisp` | 检测天正 T30 加载状态，执行任意 LISP |
-| **墙体** | `wall_create`, `wall_create_rect` | 创建直线或矩形墙体（dwall 函数） |
-| **柱子** | `column_create`, `column_create_grid` | 单根柱或轴网批量布柱 |
-| **门窗** | `door_insert`, `window_insert` | 在墙上插入天正门/窗 |
-| **轴网** | `axis_create` | 创建结构轴网 |
-| **楼梯** | `stair_create` | 直跑/双跑/三跑楼梯 |
-| **楼板** | `slab_create` | 多边形轮廓创建楼板 |
-| **梁** | `beam_create` | 两点创建梁 |
-| **房间** | `room_create` | 自动搜索闭合墙体区域生成房间 |
-| **标注** | `dimension_create`, `text_create` | 尺寸标注和文字 |
-| **图层/视图** | `layer_create`, `zoom_extents`, `list_entities` | 图层管理、视图缩放、实体查询 |
-
-## 使用前提
-
-- Windows 10/11（AutoCAD COM 依赖 Windows）
-- AutoCAD 2020–2025 + 天正 T20 v7 到 T30 V1（兼容版本）
-- Python 3.12+
-- AutoCAD 必须**已经在运行**（服务器连接到正在运行的实例）
-
-## 安装
-
-```bash
-git clone https://github.com/fanbingqian/tianzheng-mcp.git
-cd tianzheng-mcp
-python -m venv .venv
-source .venv/Scripts/activate  # Windows
-pip install -e .
-```
-
-或用 uv：
-
-```bash
-uv sync
-```
-
-## 使用方式
-
-### 独立测试
-
-```bash
-python test_connect.py
-```
-
-### 配合 MCP 客户端（Hermes、Claude Code 等）
-
-在 MCP 配置中添加：
+从 Mac 或 Linux 经 SSH 使用时，将 `command` 改为 `ssh`，将 `args` 改为下列参数。示例假定 Windows 安装路径没有空格，SSH 别名已配置为同一 Windows 用户并已验证主机密钥。
 
 ```json
-{
-  "mcpServers": {
-    "tianzheng": {
-      "command": "C:/path/to/tianzheng-mcp/.venv/Scripts/python.exe",
-      "args": ["-m", "src.server"]
-    }
-  }
-}
+["-T", "-o", "BatchMode=yes", "cad-workstation", "C:/CAD/tianzheng-mcp/.venv/Scripts/python.exe", "C:/CAD/tianzheng-mcp/src/bridge.py"]
 ```
 
-### 示例：绘制一个房间
+可运行 `.\.venv\Scripts\python.exe test_connect.py` 验证 MCP 握手、19 项工具及桌面连通性。先调用 `tarch_status`，确认返回 `tarch_loaded: true` 及预期图名，再操作图纸。若任务超时，先在天正中检查图纸和当前命令。需要迁移安装目录时，先用 `Unregister-ScheduledTask -TaskName 'Tianzheng-MCP-T20V9-Desktop'` 注销本项目的任务，再从新位置运行注册脚本。
 
-AI Agent 可以依次调用：
+## 实测记录
 
-```
-tarch_status                         → 检查天正连接
-axis_create bays=[3600,3600] depths=[4800]  → 创建 2×1 轴网
-wall_create_rect width=7200 depth=4800      → 绘制外墙
-column_create_grid origin_x=0 origin_y=0 bays=[3600,3600] depths=[4800]  → 布柱
-door_insert wall_x=3600 wall_y=0 width=900  → 南墙插入门
-window_insert wall_x=1800 wall_y=4800 width=1500  → 北墙插入窗
-room_create x=1800 y=2400 name="客厅"        → 标注房间
-```
+在 Windows 11、AutoCAD 2024、中文天正建筑 T20 V9 上，通过 MCP 绘制并将 DWG 保存、重新打开，检查对象类型、位置和关键属性。
 
-## 技术细节
+- 三部楼梯分别为直跑、双跑折返和 U 形三跑。每部 18 个踢面，核对了梯宽、踏步宽高、双跑的 9＋9 分配及三跑的六个路径点。
+- 两个封闭房间的面积为 29.868 m²、34.404 m²，再次识别后房名和编号保持一致。
+- 9000 mm 长的梁，截面 320 × 650 mm，梁顶 3300 mm，梁底 2650 mm。
+- 六顶点凹形楼板面积 52.56 m²，厚 160 mm，板顶 3300 mm，板底 3140 mm。
 
-服务器通过 **win32com**（`gencache.EnsureDispatch`）与 AutoCAD 通信。LISP 代码通过 `Document.SendCommand()` 发送，结果通过 AutoCAD 临时目录写入临时文件返回——这是一种可靠的桥接模式，避免了复杂返回值的 COM 封送问题。
-
-LISP 模板针对天正内部命令：
-- `dwall` — 程序化墙（来自 DWALL.lsp）
-- `TGColumn`、`TGInsertWindow`、`TGInsertDoor` — 柱/窗/门
-- `-T71_TAxisGrid` — 轴网
-- `TStair`、`TSlab`、`TBeam`、`TSpArea` — 楼梯/楼板/梁/房间
+当前版本未覆盖旋转楼梯、斜梁、变截面梁或带洞楼板。复杂多层图纸的房间识别仍待实图验证。
 
 ## 许可证
 
-MIT
+保留上游 [MIT License](LICENSE)。运行时需要自行安装 AutoCAD 和天正建筑。

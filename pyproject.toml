@@ -1,9 +1,9 @@
 [project]
 name = "tianzheng-mcp"
-version = "1.0.0"
-description = "天正 T30 MCP Server — LISP API 建筑制图"
+version = "1.1.0"
+description = "天正建筑 T20 V9 MCP：通过 Windows 桌面会话操作 AutoCAD 原生建筑对象"
 requires-python = ">=3.12"
-dependencies = ["mcp>=1.0.0", "pywin32>=306"]
+dependencies = ["mcp>=1.0.0,<2", "pywin32>=306"]
 
 [tool.poetry]
 package-mode = false

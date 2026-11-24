@@ -9,7 +9,7 @@ from mcp.server.stdio import stdio_server
 
 from utils import init_com, ensure_ready, lisp_eval, lisp_write_file, send_cmd, check_tarch, get_doc
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [T30] %(message)s", stream=sys.stderr)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [T20 V9] %(message)s", stream=sys.stderr)
 logger = logging.getLogger("tarch-mcp")
 
 server = Server("tianzheng-mcp")
@@ -25,49 +25,50 @@ T30_LISP = "C:/Tangent/TArchT30V1/Lisp"
 async def handle_list_tools() -> list[types.Tool]:
     return [
         # ── 基础 ──
-        types.Tool(name="tarch_status", description="检测天正 T30 是否加载", inputSchema={"type":"object","properties":{}}),
-        types.Tool(name="eval_lisp", description="执行任意 T30 LISP 代码", inputSchema={"type":"object","properties":{"code":{"type":"string","description":"LISP 代码"}},"required":["code"]}),
+        types.Tool(name="tarch_status", description="检测天正建筑 T20 V9 是否加载", inputSchema={"type":"object","properties":{}}),
+        types.Tool(name="eval_lisp", description="在当前图纸执行 AutoLISP", inputSchema={"type":"object","properties":{"code":{"type":"string","description":"LISP 代码"}},"required":["code"]}),
 
         # ── 墙体 ──
-        types.Tool(name="wall_create", description="创建天正墙体 (T30 dwall 函数, 可连续多段)",
+        types.Tool(name="wall_create", description="创建天正直墙，可连续多段",
             inputSchema={"type":"object","properties":{"points":{"type":"array","items":{"type":"array","items":{"type":"number"}},"description":"墙段端点列表 [[x1,y1],[x2,y2],...]"},"thickness":{"type":"number","default":240},"height":{"type":"number","default":3000},"left_offset":{"type":"number","default":120},"right_offset":{"type":"number","default":120}},"required":["points"]}),
         types.Tool(name="wall_create_rect", description="创建矩形墙体(一圈外墙)",
             inputSchema={"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"number"},"depth":{"type":"number"},"thickness":{"type":"number","default":240},"height":{"type":"number","default":3000}},"required":["x","y","width","depth"]}),
 
         # ── 柱子 ──
-        types.Tool(name="column_create", description="创建天正柱子",
+        types.Tool(name="column_create", description="按中心点创建天正原生矩形柱，尺寸单位毫米",
             inputSchema={"type":"object","properties":{"cx":{"type":"number"},"cy":{"type":"number"},"width":{"type":"number","default":600},"depth":{"type":"number","default":600},"height":{"type":"number","default":3000}},"required":["cx","cy"]}),
-        types.Tool(name="column_create_grid", description="在柱网上批量创建柱子",
+        types.Tool(name="column_create_grid", description="在正交轴网的每个交点布置原生矩形柱，包含首末轴线",
             inputSchema={"type":"object","properties":{"origin_x":{"type":"number","default":0},"origin_y":{"type":"number","default":0},"bays":{"type":"array","items":{"type":"number"},"description":"开间列表"},"depths":{"type":"array","items":{"type":"number"},"description":"进深列表"},"width":{"type":"number","default":600},"depth":{"type":"number","default":600},"height":{"type":"number","default":3000}},"required":["bays","depths"]}),
 
         # ── 门窗 ──
-        types.Tool(name="window_insert", description="在墙上插入天正窗",
+        types.Tool(name="window_insert", description="在模型空间的天正直墙轴线上插入普通窗。wall_x 和 wall_y 是洞口中心对应的 WCS 墙轴坐标，单位毫米。返回门窗及宿主墙句柄。",
             inputSchema={"type":"object","properties":{"wall_x":{"type":"number"},"wall_y":{"type":"number"},"width":{"type":"number","default":1800},"height":{"type":"number","default":1500},"sill":{"type":"number","default":900}},"required":["wall_x","wall_y"]}),
-        types.Tool(name="door_insert", description="在墙上插入天正门",
+        types.Tool(name="door_insert", description="在模型空间的天正直墙轴线上插入普通门。wall_x 和 wall_y 是洞口中心对应的 WCS 墙轴坐标，单位毫米。返回门窗及宿主墙句柄。",
             inputSchema={"type":"object","properties":{"wall_x":{"type":"number"},"wall_y":{"type":"number"},"width":{"type":"number","default":900},"height":{"type":"number","default":2100}},"required":["wall_x","wall_y"]}),
 
         # ── 轴网 ──
-        types.Tool(name="axis_create", description="创建天正轴网",
+        types.Tool(name="axis_create", description="创建带轴号的正交轴网。轴线为 DOTE 图层的 LINE；轴号为可编辑圆和文字",
             inputSchema={"type":"object","properties":{"origin_x":{"type":"number","default":0},"origin_y":{"type":"number","default":0},"bays":{"type":"array","items":{"type":"number"}},"depths":{"type":"array","items":{"type":"number"}}},"required":["bays","depths"]}),
 
         # ── 楼梯 ──
-        types.Tool(name="stair_create", description="创建天正楼梯",
-            inputSchema={"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"number","default":1200},"length":{"type":"number","default":5400},"steps":{"type":"integer","default":18},"type":{"type":"integer","default":1,"description":"0直跑/1双跑/2三跑"}},"required":["x","y"]}),
+        types.Tool(name="stair_create", description="创建天正原生楼梯。x/y 为原生插入基点；width 为单个梯段宽；length 为各跑水平踏面长度之和（不含平台）；steps 为总踢面数。所有长度单位毫米。",
+            inputSchema={"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"number","default":1200},"length":{"type":"number","default":5400},"floor_height":{"type":"number","default":3000},"steps":{"type":"integer","default":18},"type":{"type":"integer","default":1,"description":"0直跑/1双跑/2三跑"}},"required":["x","y"]}),
 
         # ── 楼板/梁 ──
-        types.Tool(name="slab_create", description="创建天正楼板",
+        types.Tool(name="slab_create", description="以无自交的 WCS 多边形创建天正平板。elevation 为板顶标高，正厚度向下，单位毫米。",
             inputSchema={"type":"object","properties":{"points":{"type":"array","items":{"type":"array","items":{"type":"number"}}},"thickness":{"type":"number","default":120},"elevation":{"type":"number","default":0}},"required":["points"]}),
-        types.Tool(name="beam_create", description="创建天正梁",
-            inputSchema={"type":"object","properties":{"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"width":{"type":"number","default":300},"depth":{"type":"number","default":700}},"required":["x1","y1","x2","y2"]}),
+        types.Tool(name="beam_create", description="以 WCS 两端点创建等截面水平天正梁。top_elevation 为梁顶标高，单位毫米。",
+            inputSchema={"type":"object","properties":{"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"width":{"type":"number","default":300},"depth":{"type":"number","default":700},"top_elevation":{"type":"number","default":2800}},"required":["x1","y1","x2","y2"]}),
 
         # ── 房间 ──
-        types.Tool(name="room_create", description="创建天正房间(搜索闭合墙体区域)",
+        types.Tool(name="room_detect", description="根据当前模型空间中的墙和门窗，自动搜索整张平面的封闭房间；返回房名、编号、原生面积和周长。", inputSchema={"type":"object","properties":{}}),
+        types.Tool(name="room_create", description="通过 WCS 室内点识别闭合房间、设置原生房间名称并读回面积",
             inputSchema={"type":"object","properties":{"x":{"type":"number","description":"房间内任意一点"},"y":{"type":"number"},"name":{"type":"string","default":"房间"}},"required":["x","y","name"]}),
 
         # ── 标注 ──
-        types.Tool(name="dimension_create", description="创建天正尺寸标注",
+        types.Tool(name="dimension_create", description="按顺序标注共线的 WCS 点，生成天正连续尺寸。offset 为向行进方向左侧的有符号距离，单位毫米",
             inputSchema={"type":"object","properties":{"points":{"type":"array","items":{"type":"array","items":{"type":"number"}},"description":"标注点"},"offset":{"type":"number","default":1000}},"required":["points"]}),
-        types.Tool(name="text_create", description="创建天正文字",
+        types.Tool(name="text_create", description="创建可编辑的 CAD 单行文字，保留 WCS 小数坐标、中文和引号",
             inputSchema={"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"content":{"type":"string"},"height":{"type":"number","default":350}},"required":["x","y","content"]}),
 
         # ── 图层/视图 ──
@@ -249,11 +250,13 @@ def _dispatch(name: str, a: dict) -> dict:
 # ═══════════════════════════════════════════
 
 async def main():
-    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.0.0",
+    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.1.0",
         capabilities=server.get_capabilities(notification_options=NotificationOptions(), experimental_capabilities={}))
-    logger.info("Tianzheng T30 MCP Server starting (stdio) ...")
+    logger.info("Tianzheng T20 V9 MCP Server starting (stdio) ...")
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, options)
 
 if __name__ == "__main__":
+    from bridge import desktop_call
+    _dispatch = desktop_call
     asyncio.run(main())

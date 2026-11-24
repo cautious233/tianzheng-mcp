@@ -28,3 +28,7 @@ Thumbs.db
 *.dwg
 *.bak
 *.ac$
+
+/jobs/
+!/src/beam_1000_t20.dwg
+!/src/rect_column_t20.dwg
