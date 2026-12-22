@@ -125,14 +125,30 @@ def slab(d,a):
     return dict(handle=o.Handle,entity_type="TCH_SLAB",area_m2=area/1e6,thickness=thick,top_elevation=z,bottom_elevation=z-thick)
 
 
+def room_row(d,o):
+    if o.ObjectName!="TDbSpace" or o.SpaceType!="房间面积":
+        return None
+    xy=vertices(d,o,10)[0]
+    area=float(evaluate(d,f'(rtos (cdr (assoc 41 (entget (handent "{o.Handle}")))) 2 8)'))
+    return dict(handle=o.Handle,name=o.Name,code=o.Code,label_xy=list(xy),area_m2=area,perimeter_mm=float(o.Perimeter))
+
+
+def model_objects(d,kind):
+    if kind not in ("TCH_SPACE","TCH_AXIS_LABEL"):
+        raise ValueError("Unsupported selection.")
+    data=evaluate(d,f"""((lambda (/ s i out)
+        (setq s (ssget "_X" '((0 . "{kind}") (410 . "Model"))) out "H:")
+        (repeat (if s (setq i (sslength s)) 0)
+          (setq out (strcat out " " (cdr (assoc 5 (entget (ssname s (setq i (1- i)))))))))
+        out))""")
+    if not data.startswith("H:"):
+        raise RuntimeError("Native object selection failed.")
+    for handle in reversed(data[2:].split()):
+        yield d.HandleToObject(handle)
+
+
 def room_rows(d):
-    rows=[]
-    for o in d.ModelSpace:
-        if o.ObjectName!="TDbSpace" or o.SpaceType!="房间面积":continue
-        xy=vertices(d,o,10)[0]
-        area=float(evaluate(d,f'(rtos (cdr (assoc 41 (entget (handent "{o.Handle}")))) 2 8)'))
-        rows.append(dict(handle=o.Handle,name=o.Name,code=o.Code,label_xy=list(xy),area_m2=area,perimeter_mm=float(o.Perimeter)))
-    return rows
+    return [r for o in model_objects(d,"TCH_SPACE") if (r:=room_row(d,o))]
 
 
 def detect(d,allow_dialog=False):
@@ -182,20 +198,64 @@ def contains_ring(poly,p):
     return inside
 
 
-def room(d,a):
-    p=(number(a["x"]),number(a["y"]));name=a["name"]
+def wall_seeds(d,handles=None):
+    from plan_geometry import room_seeds
+    if handles is not None:
+        if not all(re.fullmatch(r"[0-9a-fA-F]{1,16}",h) for h in handles):
+            raise ValueError("Invalid wall handle.")
+        subset = " ".join(f'(ssadd (handent "{h}") s)' for h in handles)
+        select = "(setq s (ssadd)) "+subset
+    else:
+        select = """(setq s (ssget "_X" '((0 . "TCH_WALL")(410 . "Model"))))"""
+    data=evaluate(d, f"""((lambda (/ s i e p q out)
+        (vl-load-com) {select} (setq out "W:")
+        (repeat (if s (setq i (sslength s)) 0)
+          (setq e (ssname s (setq i (1- i))))
+          (if (and (= "TCH_WALL" (cdr (assoc 0 (entget e))))
+                   (= "Model" (cdr (assoc 410 (entget e))))
+                   (setq p (vlax-curve-getStartPoint e)) (setq q (vlax-curve-getEndPoint e))
+                   (equal (caddr p) 0.0 0.00001) (equal (caddr q) 0.0 0.00001)
+                   (equal (distance p q) (vlax-curve-getDistAtParam e (vlax-curve-getEndParam e)) 0.00001))
+            (setq out (strcat out (rtos (car p) 2 8) "," (rtos (cadr p) 2 8) ","
+                          (rtos (car q) 2 8) "," (rtos (cadr q) 2 8) "|"))
+            (setq out (strcat out "INVALID|")))) out))""")
+    if not data.startswith("W:") or "INVALID" in data:
+        raise ValueError("Expected planar straight TCH_WALL entities. Supply interior points instead.")
+    walls=[tuple(map(float,row.split(","))) for row in data[2:].split("|") if row]
+    if handles and len(walls)!=len(handles):
+        raise ValueError("Missing or duplicate wall handles.")
+    return room_seeds(walls)
+
+
+def room(d,a,rows=None):
+    p=(number(a["x"]),number(a["y"]));name=a.get("name","房间")
     if not name.strip() or any(k in name for k in "\r\n\0"):raise ValueError("Room name must be a single nonempty line.")
     # Ask T20 for the clicked enclosure, not the nearest annotation or axis-aligned bounding box.
     poly=new_entity(d,f'(command-s "TSpOutline" "_non" {pos(*p)} "" "")',"LWPOLYLINE")
     try:
         if not poly.Closed or not contains_ring(poly,p):raise ValueError("Pick a point strictly inside an enclosed room.")
-        rows=room_rows(d);hits=[r for r in rows if contains_ring(poly,r["label_xy"])]
+        if rows is None:
+            rows=room_rows(d)
+        hits=[r for r in rows if contains_ring(poly,r["label_xy"])]
+        if not hits and a.get("allow_dialog") is True:
+            hits=[r for r in detect(d,True) if contains_ring(poly,r["label_xy"])]
         if not hits:
-            hits=[r for r in detect(d,a.get("allow_dialog")) if contains_ring(poly,r["label_xy"])]
-        if len(hits)!=1:raise ValueError("No unique native room inside this enclosure.")
-        r=hits[0];o=d.HandleToObject(r["handle"]);o.Name=name
-        if o.Name!=name:raise RuntimeError("Native room name did not match.")
-        r["name"]=o.Name
+            obj=new_entity(d,f'(command-s "TSpArea" "_non" {pos(*p)} "" "")',"TCH_SPACE")
+            r=room_row(d,obj)
+            if (not r or not contains_ring(poly,r["label_xy"]) or r["area_m2"]<=0 or
+                    r["perimeter_mm"]<=0 or abs(r["area_m2"]-poly.Area/1e6)>.01):
+                raise RuntimeError("Native room and outline do not agree. Check islands and offsets.")
+            rows.append(r)
+            hits=[r]
+        if len(hits)!=1:
+            raise ValueError("No unique native room inside this enclosure.")
+        r=hits[0]
+        if "name" in a:
+            o=d.HandleToObject(r["handle"])
+            o.Name=name
+            if o.Name!=name:
+                raise RuntimeError("Native room name did not match.")
+            r["name"]=o.Name
         return r
     finally:
         poly.Delete()
@@ -205,16 +265,41 @@ def draw(name,a,d):
     if d.ReadOnly or d.GetVariable("TILEMODE")!=1:raise ValueError("Open a writable model-space drawing.")
     if d.GetVariable("UNDOCTL")&8 or not d.GetVariable("UNDOCTL")&1:
         raise RuntimeError("An independent undo group is required.")
+    if name=="room_detect" and a.get("allow_dialog") is not True and not a.get("drawing"):
+        raise ValueError("Provide drawing from tarch_status for command-only detection.")
     def drawing_state():
         rooms=room_rows(d) if name.startswith("room_") else None
         return rooms,d.ModelSpace.Count,evaluate(d,'(if (entlast) (cdr (assoc 5 (entget (entlast)))) "EMPTY")'),d.GetVariable("DBMOD")
+    # Refresh newly split wall junctions before asking the native boundary solver.
+    if name.startswith("room_") and a.get("allow_dialog") is not True:
+        d.Regen(0)
+        wait_for_idle(d)
     seed=drawing_state();wait_for_idle(d);d.StartUndoMark()
     try:
         wait_for_idle(d)
         if name=="room_detect":
-            rows=detect(d,a.get("allow_dialog"));result=dict(rooms=rows,count=len(rows))
+            if a.get("allow_dialog") is True:
+                if a.get("points") or a.get("wall_handles"):
+                    raise ValueError("Dialog search is whole-drawing only.")
+                rows=detect(d,True)
+                result=dict(rooms=rows,count=len(rows),method="dialog")
+            else:
+                if a.get("points") and a.get("wall_handles"):
+                    raise ValueError("Choose points or wall_handles.")
+                if any(k in a and not a[k] for k in ("points","wall_handles")):
+                    raise ValueError("Do not pass an empty room scope.")
+                points=a.get("points") or wall_seeds(d,a.get("wall_handles"))
+                if len(points)>32:
+                    raise ValueError("Over 32 rooms. Split the selection.")
+                existing=list(seed[0])
+                rows={}
+                for x,y in points:
+                    r=room(d,dict(x=x,y=y),existing)
+                    rows[r["handle"]]=r
+                result=dict(rooms=list(rows.values()),count=len(rows),created=len(existing)-len(seed[0]),
+                            method="TSpArea",candidates=len(points))
         else:
-            result={"stair_create":stairs,"room_create":room,"beam_create":beam,"slab_create":slab}[name](d,a)
+            result=room(d,a,list(seed[0])) if name=="room_create" else {"stair_create":stairs,"beam_create":beam,"slab_create":slab}[name](d,a)
         wait_for_idle(d)
     except Exception:
         wait_for_idle(d);d.EndUndoMark()

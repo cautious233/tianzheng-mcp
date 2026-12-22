@@ -15,6 +15,9 @@ import server
 import addons
 import utils
 import pythoncom
+import pywintypes
+import win32gui
+import desktop_discovery as discovery
 import win32api
 import win32process
 import win32com.client
@@ -59,7 +62,7 @@ def submit(name, args):
     temp.write_text(json.dumps(request, allow_nan=False), encoding="utf-8")
     os.replace(temp, folder / "request.json")
     task.Run(job)
-    deadline = time.monotonic() + (600 if name == "build_plan" else 150)
+    deadline = time.monotonic() + (600 if name in {"build_plan","room_detect","number_axes"} else 150)
     result = folder / "result.json"
     while not result.exists():
         if time.monotonic() > deadline:
@@ -70,45 +73,77 @@ def submit(name, args):
     return reply
 
 
-def active_t20():
-    found = {}
+def _kernel(pid):
+    proc = win32api.OpenProcess(0x0410, False, pid)
+    try:
+        paths = (win32process.GetModuleFileNameEx(proc, m) for m in win32process.EnumProcessModules(proc))
+        return discovery.kernel_path(paths, T20)
+    finally:
+        proc.Close()
+
+
+def _applications():
     for progid in ("AutoCAD.Application.24.3", "AutoCAD.Application.19.1", "AutoCAD.Application"):
         try:
-            app = win32com.client.GetActiveObject(progid)
-            hwnd = int(app.HWND)
-            pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-            if pid in found:
-                continue
-            proc = win32api.OpenProcess(0x0410, False, pid)
-            try:
-                roots = (Path(win32process.GetModuleFileNameEx(proc, m)) for m in win32process.EnumProcessModules(proc))
-                kernel = next((p for p in roots if p.name.lower() == "tch_kernal.arx" and T20 in p.parents), None)
-            finally:
-                proc.Close()
-            if kernel:
-                found[pid] = app, hwnd, str(kernel)
+            yield win32com.client.GetActiveObject(progid)
         except (pythoncom.com_error, AttributeError):
             continue
-    if not found:
-        return None
-    if len(found) != 1:
-        raise RuntimeError("Multiple active Tianzheng sessions; keep the intended T20 session open.")
-    return next(iter(found.items()))
+    yield from discovery.running_documents(pythoncom, win32com.client.Dispatch)
+
+
+def _sessions():
+    return discovery.find_sessions(_applications(), _kernel,
+        lambda h: win32process.GetWindowThreadProcessId(h)[1],
+        (pythoncom.com_error, pywintypes.error, AttributeError, TypeError))
+
+
+def _window_pids():
+    # Read handles only. Do not focus, switch, cancel commands or send keystrokes.
+    pids = set()
+    def check(hwnd, _):
+        try:
+            if win32gui.GetClassName(hwnd).startswith("AfxMDIFrame"):
+                pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+                if _kernel(pid):
+                    pids.add(pid)
+        except pywintypes.error:
+            pass
+    win32gui.EnumWindows(check, None)
+    return pids
+
+
+def active_t20():
+    found = _sessions()
+    if len(found) > 1:
+        raise RuntimeError("Multiple COM sessions. Read tarch_status and select an active drawing by full path.")
+    return next(iter(found.items()), None)
 
 
 def run_in_desktop(name, args):
-    session = active_t20()
-    if session is None:
-        if name == "tarch_status":
-            return {"tarch_loaded": False, "detail": "No active AutoCAD with the T20 V9 kernel in this desktop."}
-        raise RuntimeError("Open the intended drawing in T20 Architecture V9 first.")
-    pid, (app, hwnd, kernel) = session
-    if name == "tarch_status" and not app.Documents.Count:
-        return {"tarch_loaded": True, "pid":pid, "drawing":None, "full_name":None}
+    found = _sessions()
     if name == "tarch_status":
-        return {"tarch_loaded": True, "kernel": kernel, "pid": pid, "acad_version": app.Version,
-                "drawing": app.ActiveDocument.Name, "full_name": app.ActiveDocument.FullName,
-                "version": "1.2.0", "gui_fallback": False}
+        sessions = []
+        for pid, (app, hwnd, kernel) in found.items():
+            doc = app.ActiveDocument if app.Documents.Count else None
+            sessions.append(dict(pid=pid, kernel=kernel, acad_version=app.Version,
+                                 drawing=doc.Name if doc else None, full_name=doc.FullName if doc else None))
+        missing = sorted(_window_pids() - found.keys())
+        detail = {"version":"1.2.1", "gui_fallback":False, "sessions":sessions,
+                  "unregistered_pids":missing, "tarch_loaded":bool(found)}
+        if len(sessions)==1:
+            detail.update(sessions[0])
+        elif not sessions:
+            detail["detail"] = ("T20 is running but COM is unavailable. Keep unsaved work open. "
+                                "Check desktop and privilege level." if missing else "T20 not detected.")
+        else:
+            detail["detail"] = "Multiple instances. Supply drawing using an active full_name."
+        return detail
+    if len(found)>1 and args.get("drawing") and (name in addons.TOOLS or name in {"room_create","room_detect"}):
+        found = {k:v for k,v in found.items() if v[0].Documents.Count and
+                 str(v[0].ActiveDocument.FullName).casefold()==args["drawing"].casefold()}
+    if len(found)!=1:
+        raise RuntimeError("No unique COM session for this operation. Read tarch_status.")
+    pid, (app, hwnd, kernel) = next(iter(found.items()))
     if not app.GetAcadState().IsQuiescent:
         raise RuntimeError("AutoCAD is busy. Finish its current command before retrying.")
     utils._acad, utils._hwnd, utils._ok = app, hwnd, True
@@ -124,6 +159,8 @@ def run_in_desktop(name, args):
 
 
 def route(name, args, app, doc):
+    if name in {"room_create", "room_detect"} and "drawing" in args:
+        addons.check_target(doc,args["drawing"])
     if name in addons.TOOLS:
         return addons.invoke(name, args, app, doc)
     if name in {"wall_create", "wall_create_rect"}:

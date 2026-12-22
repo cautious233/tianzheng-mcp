@@ -32,7 +32,11 @@ def all_tools() -> list[types.Tool]:
     for tool in tools:
         if tool.name in ("room_create", "room_detect"):
             tool.inputSchema["properties"]["allow_dialog"] = {"type":"boolean","default":False}
-            tool.description += " 只有显式 allow_dialog=true 才允许用天正搜索房间对话框。已识别房间请用 read_rooms。"
+            tool.inputSchema["properties"]["drawing"] = addons.DOC
+            if tool.name=="room_detect":
+                tool.inputSchema["properties"].update(points=addons.array(addons.PT,1,32),
+                                                      wall_handles=addons.array(addons.HANDLE,1,512))
+            tool.description += " 默认走 TSpArea 原生房间命令。只有显式 allow_dialog=true 才允许用天正搜索房间对话框。已识别房间请用 read_rooms。"
     return tools + [types.Tool(name=k,description=v.desc,inputSchema=v.schema) for k,v in addons.TOOLS.items()]
 
 
@@ -75,7 +79,7 @@ def core_tools() -> list[types.Tool]:
             inputSchema={"type":"object","properties":{"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},"width":{"type":"number","default":300},"depth":{"type":"number","default":700},"top_elevation":{"type":"number","default":2800}},"required":["x1","y1","x2","y2"]}),
 
         # ── 房间 ──
-        types.Tool(name="room_detect", description="根据当前模型空间中的墙和门窗，自动搜索整张平面的封闭房间；返回房名、编号、原生面积和周长。", inputSchema={"type":"object","properties":{}}),
+        types.Tool(name="room_detect", description="默认须传 drawing。按正交墙轴自动找点，或指定 wall_handles 范围或 points 室内点。会在图中创建缺失的原生房间，最多 32 间。", inputSchema={"type":"object","properties":{}}),
         types.Tool(name="room_create", description="通过 WCS 室内点识别闭合房间、设置原生房间名称并读回面积",
             inputSchema={"type":"object","properties":{"x":{"type":"number","description":"房间内任意一点"},"y":{"type":"number"},"name":{"type":"string","default":"房间"}},"required":["x","y","name"]}),
 
@@ -269,7 +273,7 @@ def _dispatch(name: str, a: dict) -> dict:
 # ═══════════════════════════════════════════
 
 async def main():
-    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.2.0",
+    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.2.1",
         capabilities=server.get_capabilities(notification_options=NotificationOptions(), experimental_capabilities={}))
     logger.info("Tianzheng T20 V9 MCP Server starting (stdio) ...")
     async with stdio_server() as (read_stream, write_stream):

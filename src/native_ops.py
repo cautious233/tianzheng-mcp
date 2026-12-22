@@ -70,6 +70,8 @@ def create(d, name, args):
         if not same_points(vertices(d,obj,10)[:1],[args["point"]]):
             raise RuntimeError("Text insertion mismatch.")
         return obj, "TCH_TEXT", props
+    if name=="native_section" and args.get("template_handle"):
+        return clone_section(d,args)
     cmd, kind = SYMBOLS[name]
     pts = args["points"] if "points" in args else [args["point"]]
     if len({tuple(p) for p in pts}) != len(pts):
@@ -95,6 +97,8 @@ def create(d, name, args):
 
 
 def run(d, name, args):
+    if name == "number_axes":
+        return number_axes(d, **args)
     if name == "number_parking_spaces":
         return number_spaces(d, **args)
     if name == "stair_display":
@@ -197,6 +201,107 @@ def number_spaces(d,handles,template_handle,prefix="",start=1,digits=2):
     except Exception:
         d.EndUndoMark()
         if made:
+            evaluate(d,'(progn (command-s "_.U") "DONE")')
+        raise
+    d.EndUndoMark()
+    return dict(success=True,labels=made,linked=False)
+
+
+def section_angle(d,obj):
+    return float(evaluate(d,f'(rtos (cdr (assoc 50 (entget (handent "{obj.Handle}")))) 2 10)'))
+
+
+def clone_section(d,args):
+    import math
+    from plan_geometry import section_transform, correct_side
+    src=d.HandleToObject(args["template_handle"])
+    if src.ObjectName!="TDbSymbSection" or src.OwnerID!=d.ModelSpace.ObjectID:
+        raise ValueError("Expected a model-space TDbSymbSection template.")
+    pts=args["points"]
+    orig=vertices(d,src,10)
+    ratio,angle=section_transform(orig,pts,section_angle(d,src),args["direction"])
+    obj=src.Copy()
+    base=point(*orig[0])
+    if not math.isclose(ratio,1,abs_tol=1e-9):
+        obj.ScaleEntity(base,ratio)
+    if abs(angle)>1e-9:
+        obj.Rotate(base,angle)
+    obj.Move(base,point(*pts[0]))
+    props=properties(obj,dict(Text=args["text"]))
+    actual=vertices(d,obj,10)
+    if (len(actual)!=len(pts) or any(math.dist(p,q)>.001 for p,q in zip(pts,actual))
+            or not correct_side(actual,section_angle(d,obj),args["direction"])):
+        raise RuntimeError("Section vertex or direction mismatch.")
+    return obj,"TCH_SYMB_SECTION",dict(props,points=actual,mode="template")
+
+
+def number_axes(d,handles,axis_template,text_template,side,labels=None,start=1,offset=None):
+    import math
+    from plan_geometry import axis_positions
+    from t20_plan import row_label
+    src=d.HandleToObject(axis_template)
+    txt=d.HandleToObject(text_template)
+    mid=d.ModelSpace.ObjectID
+    if (src.OwnerID!=mid or src.ObjectName!="TDbAxisLabelSet" or
+            txt.OwnerID!=mid or txt.ObjectName!="TDbText"):
+        raise ValueError("Use a north-pointing stem TDbAxisLabelSet and horizontal TDbText.")
+    radius=float(src.Radius)*float(src.Scale)
+    stem=float(src.LeaderLen1)*float(src.Scale)
+    lo,hi=src.GetBoundingBox()
+    if (radius<=0 or stem<=0 or abs(hi[0]-lo[0]-2*radius)>.1 or
+            abs(hi[1]-lo[1]-2*radius-stem)>.1 or abs(lo[2])>.001):
+        raise ValueError("Expected a single round axis with a vertical stem.")
+    base=((lo[0]+hi[0])/2,lo[1]+radius)
+    lines=[]
+    for h in handles:
+        o=d.HandleToObject(h)
+        if o.OwnerID!=mid or o.ObjectName!="AcDbLine" or o.Layer.upper()!="DOTE":
+            raise ValueError("Only model-space DOTE lines are accepted.")
+        lines.append((h,o.StartPoint,o.EndPoint))
+    items=axis_positions(lines,side,radius+stem if offset is None else offset,labels,start,row_label)
+    angle={"south":0,"west":-math.pi/2,"north":math.pi,"east":math.pi/2}[side]
+    unit=(-math.sin(angle),math.cos(angle))
+    rects=[]
+    from t20_structure import model_objects
+    for o in model_objects(d,"TCH_AXIS_LABEL"):
+        if o.ObjectName=="TDbAxisLabelSet":
+            a,b=o.GetBoundingBox()
+            rects.append((a,b))
+    for i,(_,p,_) in enumerate(items):
+        if any(a[0]-.01<=p[0]<=b[0]+.01 and a[1]-.01<=p[1]<=b[1]+.01 for a,b in rects):
+            raise ValueError("Existing axis label overlaps requested centre.")
+        if i and math.dist(items[i-1][1],p)<2*radius:
+            raise ValueError("Axis bubbles would overlap.")
+    if d.GetVariable("UNDOCTL")&8 or not d.GetVariable("UNDOCTL")&1:
+        raise RuntimeError("Independent undo group required.")
+    made=[]
+    before=d.ModelSpace.Count
+    d.StartUndoMark()
+    try:
+        for handle,p,label in items:
+            bubble=src.Copy()
+            bubble.HideAxisText="是"
+            if angle:
+                bubble.Rotate(point(*base),angle)
+            bubble.Move(point(*base),point(*p))
+            t=txt.Copy()
+            t.Text=label
+            t.Layer=bubble.TextLayer
+            def center(obj):
+                a,b=obj.GetBoundingBox()
+                return ((a[0]+b[0])/2,(a[1]+b[1])/2)
+            t.Move(point(*center(t)),point(*p))
+            boxcenter=[v+u*stem/2 for v,u in zip(p,unit)]
+            lo,hi=t.GetBoundingBox()
+            if (t.Text!=label or bubble.HideAxisText!="是" or math.dist(center(bubble),boxcenter)>.1
+                    or math.dist(center(t),p)>.1 or math.dist(lo,hi)>2*radius):
+                raise RuntimeError("Axis readback failed. Check label length and template size.")
+            made.append(dict(axis=handle,bubble=bubble.Handle,text=t.Handle,label=label,center=p))
+        if d.ModelSpace.Count!=before+2*len(items):
+            raise RuntimeError("Unexpected axis entity count.")
+    except Exception:
+        d.EndUndoMark()
+        if d.ModelSpace.Count>before:
             evaluate(d,'(progn (command-s "_.U") "DONE")')
         raise
     d.EndUndoMark()

@@ -89,8 +89,12 @@ add("native_elevation", "天正标高，两点定位，标高文字按输入保�
     "points text", True, points=array(PT,2,2), text=S, height=POS)
 add("native_index", "天正索引，三点定位及上下栏编号", None,
     "points index sheet", True, points=array(PT,3,3), index=S, sheet=S, height=POS)
-add("native_section", "天正剖切符。两点直剖，折线要求当前天正已处于连续模式，路径不符撤回。direction 指定剖视侧点", None,
-    "points direction text", True, points=array(PT,2,64), direction=PT, text=S)
+add("number_axes","对同方向 DOTE 轴线批量编号。用引线向上的天正轴号和水平天正文字作模板，两个独立对象，不联动。",
+    None,"handles axis_template text_template side",True,handles=array(HANDLE,1,80),
+    axis_template=HANDLE,text_template=HANDLE,side={"enum":["south","north","west","east"]},
+    start={"type":"integer","minimum":1,"maximum":9999},labels=array(S,1,80),offset=POS)
+add("native_section", "天正剖切符。两点直剖，折剖可给同形 template_handle，未给模板时依赖连续模式。direction 指定剖视侧点", None,
+    "points direction text", True, points=array(PT,2,64), direction=PT, text=S, template_handle=HANDLE)
 add("step_create", "两点创建天正室外台阶，使用当前天正默认参数", None,
     "points", True, points=array(PT,2,2))
 add("ramp_create", "按点插入天正坡道，使用当前天正默认参数", None,
@@ -163,7 +167,7 @@ def invoke(name, args, app, doc):
         return run(doc, name, data)
 
 
-BATCH = {"wall_create","wall_create_rect","door_insert","window_insert","column_create",
+BATCH = {"number_axes","wall_create","wall_create_rect","door_insert","window_insert","column_create",
          "column_create_grid","dimension_create","stair_create","slab_create","beam_create",
          "native_leader","native_elevation","native_text","native_index","native_section",
          "stair_display","set_wall_width","ensure_layers","set_entity_layer","balcony_create","step_create",

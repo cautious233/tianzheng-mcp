@@ -15,7 +15,7 @@ async def check():
         info = await session.initialize()
         tools = await session.list_tools()
         names = {tool.name for tool in tools.tools}
-        assert len(names) == 52 and {"tarch_status", "room_detect", "stair_create", "beam_create", "slab_create"} <= names
+        assert len(names) == 53 and {"number_axes", "tarch_status", "room_detect", "stair_create", "beam_create", "slab_create"} <= names
         assert {"native_section","native_leader","audit_drawing","set_wall_width","build_plan","read_rooms"} <= names
         assert not any(x.startswith("gui_") for x in names)
         preview = await session.call_tool("preview_natural_language", {"text":"画楼板 0,0 8000,0 8000,6000 0,6000，板厚 120"})
