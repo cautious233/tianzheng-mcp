@@ -7,7 +7,6 @@ from t20_arch_mcp import tianzheng_query
 SYMBOLS = {
     "native_leader": ("TLeader", "TCH_MULTILEADER"),
     "native_elevation": ("TMElev", "TCH_ELEVATION"),
-    "native_section": ("TSection", "TCH_SYMB_SECTION"),
     "native_index": ("TSECTINDEX", "TCH_INDEXPOINTER"),
     "step_create": ("TStep", "TCH_STEP"),
     "ramp_create": ("TAscent", "TCH_ASCENT"),
@@ -79,8 +78,6 @@ def create(d, name, args):
     if evaluate(d,f'(if (getcname "{cmd}") "YES" "NO")') != "YES":
         raise ValueError(cmd+" is not registered. No GUI fallback.")
     seq = " ".join('"_non" '+pos(*p) for p in pts)
-    if name == "native_section":
-        seq += (' "" ' if len(pts) > 2 else ' ') + '"_non" '+pos(*args["direction"])
     obj = new_entity(d, f'(command-s "{cmd}" {seq} "" "")',kind)
     props = {}
     if name == "native_leader":
@@ -89,16 +86,26 @@ def create(d, name, args):
         props = dict(Text=args["text"],TextHeight=z)
     if name == "native_index":
         props = dict(IndexLabel=args["index"],DrawingLabel=args["sheet"],Height=z)
-    if name == "native_section":
-        props = dict(Text=args["text"])
-        if not same_points(vertices(d,obj,10),pts):
-            raise RuntimeError("Continuous section path mismatch.")
     return obj,kind,properties(obj,props)
 
 
 def run(d, name, args):
+    import native_bridge
     if name == "number_axes":
-        return number_axes(d, **args)
+        return native_bridge.number_axes(d, **args)
+    if name == "native_section":
+        if not args.get("template_handle"):
+            return native_bridge.section(d, args)
+        if {"handle","show_line","corner_labels","height"} & args.keys():
+            raise ValueError("Omit template_handle to edit or customize a native section.")
+    if name == "native_text" and not args.get("template_handle"):
+        return native_bridge.call(d, name, points=[args["point"]], text=args["text"],
+                                  height=args.get("height", 3.5))
+    if name == "axis_update":
+        return native_bridge.call(d, name, handle=args["handle"], points=args.get("points"),
+                                  text=args.get("label"))
+    if name in {"axis_links","axis_bind","sync_axes","read_section","native_status","parking_links"}:
+        return native_bridge.call(d, "status" if name == "native_status" else name, **args)
     if name == "number_parking_spaces":
         return number_spaces(d, **args)
     if name == "stair_display":
@@ -154,57 +161,15 @@ def run(d, name, args):
     return report
 
 
-def number_spaces(d,handles,template_handle,prefix="",start=1,digits=2):
-    """Validate every outline first. Number in caller order and reject a second label."""
-    import math
-    tpl=d.HandleToObject(template_handle)
-    if tpl.OwnerID!=d.ModelSpace.ObjectID or tpl.ObjectName!="TDbText":
-        raise ValueError("Expected a model-space TDbText template.")
-    if len(set(h.upper() for h in handles))!=len(handles):
-        raise ValueError("Duplicate parking handles.")
-    centers=[]
-    for h in handles:
-        obj=d.HandleToObject(h)
-        if (obj.ObjectName!="AcDbPolyline" or obj.OwnerID!=d.ModelSpace.ObjectID or
-                not obj.Layer.upper().startswith("PKNG") or not obj.Closed or len(obj.Coordinates)!=8):
-            raise ValueError(f"{h}: expected a closed rectangular PKNG polyline.")
-        pts=list(zip(obj.Coordinates[::2],obj.Coordinates[1::2]))
-        for i,(x,y) in enumerate(pts):
-            a,b=pts[i-1]
-            u,v=pts[(i+1)%4]
-            if abs(obj.GetBulge(i))>1e-7 or math.hypot(x-a,y-b)<1 or abs((a-x)*(u-x)+(b-y)*(v-y))>.01:
-                raise ValueError("Only straight, rectangular parking bays are supported.")
-        centers.append(tuple(sum(z)/4 for z in zip(*pts)))
-    def center(obj):
-        lo,hi=obj.GetBoundingBox()
-        return ((lo[0]+hi[0])/2,(lo[1]+hi[1])/2)
-    if len(set(centers))!=len(centers):
-        raise ValueError("Overlapping parking centers.")
-    for o in d.ModelSpace:
-        if o.ObjectName in ("TDbText","AcDbText","AcDbMText"):
-            xy=center(o)
-            if any(math.dist(xy,p)<1 for p in centers):
-                raise ValueError(f"Parking center already labelled by {o.Handle}.")
-    if d.GetVariable("UNDOCTL")&8 or not d.GetVariable("UNDOCTL")&1:
-        raise RuntimeError("Independent undo group required.")
-    made=[]
-    d.StartUndoMark()
-    try:
-        for i,(h,p) in enumerate(zip(handles,centers)):
-            label=prefix+str(i+start).zfill(digits)
-            o=tpl.Copy()
-            made.append(dict(bay=h,handle=o.Handle,text=label))
-            o.Text=label
-            o.Move(point(*center(o)),point(*p))
-            if o.Text!=label or math.dist(center(o),p)>.05:
-                raise RuntimeError("Parking text readback mismatch.")
-    except Exception:
-        d.EndUndoMark()
-        if made:
-            evaluate(d,'(progn (command-s "_.U") "DONE")')
-        raise
-    d.EndUndoMark()
-    return dict(success=True,labels=made,linked=False)
+def number_spaces(d, handles, template_handle=None, prefix="", start=1, digits=2, height=None):
+    from native_bridge import call
+    if template_handle and height is None:
+        tpl = d.HandleToObject(template_handle)
+        if tpl.OwnerID != d.ModelSpace.ObjectID or tpl.ObjectName != "TDbText":
+            raise ValueError("Expected a model-space TDbText template.")
+        height = float(tpl.Height)
+    labels = [prefix + str(start+i).zfill(digits) for i in range(len(handles))]
+    return call(d, "number_parking_spaces", handles=handles, labels=labels, height=height)
 
 
 def section_angle(d,obj):
@@ -233,76 +198,3 @@ def clone_section(d,args):
             or not correct_side(actual,section_angle(d,obj),args["direction"])):
         raise RuntimeError("Section vertex or direction mismatch.")
     return obj,"TCH_SYMB_SECTION",dict(props,points=actual,mode="template")
-
-
-def number_axes(d,handles,axis_template,text_template,side,labels=None,start=1,offset=None):
-    import math
-    from plan_geometry import axis_positions
-    from t20_plan import row_label
-    src=d.HandleToObject(axis_template)
-    txt=d.HandleToObject(text_template)
-    mid=d.ModelSpace.ObjectID
-    if (src.OwnerID!=mid or src.ObjectName!="TDbAxisLabelSet" or
-            txt.OwnerID!=mid or txt.ObjectName!="TDbText"):
-        raise ValueError("Use a north-pointing stem TDbAxisLabelSet and horizontal TDbText.")
-    radius=float(src.Radius)*float(src.Scale)
-    stem=float(src.LeaderLen1)*float(src.Scale)
-    lo,hi=src.GetBoundingBox()
-    if (radius<=0 or stem<=0 or abs(hi[0]-lo[0]-2*radius)>.1 or
-            abs(hi[1]-lo[1]-2*radius-stem)>.1 or abs(lo[2])>.001):
-        raise ValueError("Expected a single round axis with a vertical stem.")
-    base=((lo[0]+hi[0])/2,lo[1]+radius)
-    lines=[]
-    for h in handles:
-        o=d.HandleToObject(h)
-        if o.OwnerID!=mid or o.ObjectName!="AcDbLine" or o.Layer.upper()!="DOTE":
-            raise ValueError("Only model-space DOTE lines are accepted.")
-        lines.append((h,o.StartPoint,o.EndPoint))
-    items=axis_positions(lines,side,radius+stem if offset is None else offset,labels,start,row_label)
-    angle={"south":0,"west":-math.pi/2,"north":math.pi,"east":math.pi/2}[side]
-    unit=(-math.sin(angle),math.cos(angle))
-    rects=[]
-    from t20_structure import model_objects
-    for o in model_objects(d,"TCH_AXIS_LABEL"):
-        if o.ObjectName=="TDbAxisLabelSet":
-            a,b=o.GetBoundingBox()
-            rects.append((a,b))
-    for i,(_,p,_) in enumerate(items):
-        if any(a[0]-.01<=p[0]<=b[0]+.01 and a[1]-.01<=p[1]<=b[1]+.01 for a,b in rects):
-            raise ValueError("Existing axis label overlaps requested centre.")
-        if i and math.dist(items[i-1][1],p)<2*radius:
-            raise ValueError("Axis bubbles would overlap.")
-    if d.GetVariable("UNDOCTL")&8 or not d.GetVariable("UNDOCTL")&1:
-        raise RuntimeError("Independent undo group required.")
-    made=[]
-    before=d.ModelSpace.Count
-    d.StartUndoMark()
-    try:
-        for handle,p,label in items:
-            bubble=src.Copy()
-            bubble.HideAxisText="是"
-            if angle:
-                bubble.Rotate(point(*base),angle)
-            bubble.Move(point(*base),point(*p))
-            t=txt.Copy()
-            t.Text=label
-            t.Layer=bubble.TextLayer
-            def center(obj):
-                a,b=obj.GetBoundingBox()
-                return ((a[0]+b[0])/2,(a[1]+b[1])/2)
-            t.Move(point(*center(t)),point(*p))
-            boxcenter=[v+u*stem/2 for v,u in zip(p,unit)]
-            lo,hi=t.GetBoundingBox()
-            if (t.Text!=label or bubble.HideAxisText!="是" or math.dist(center(bubble),boxcenter)>.1
-                    or math.dist(center(t),p)>.1 or math.dist(lo,hi)>2*radius):
-                raise RuntimeError("Axis readback failed. Check label length and template size.")
-            made.append(dict(axis=handle,bubble=bubble.Handle,text=t.Handle,label=label,center=p))
-        if d.ModelSpace.Count!=before+2*len(items):
-            raise RuntimeError("Unexpected axis entity count.")
-    except Exception:
-        d.EndUndoMark()
-        if d.ModelSpace.Count>before:
-            evaluate(d,'(progn (command-s "_.U") "DONE")')
-        raise
-    d.EndUndoMark()
-    return dict(success=True,labels=made,linked=False)

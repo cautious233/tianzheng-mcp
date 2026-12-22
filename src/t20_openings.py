@@ -77,6 +77,24 @@ FIND_WALL = """
 """
 
 
+def plan_display(doc, handle, symbol):
+    """Report the host-selected plan symbol. Never edit the user's door library."""
+    detail = {"plan_symbol": symbol or None}
+    try:
+        low, high = doc.HandleToObject(handle).GetBoundingBox()
+        spans = [abs(high[i] - low[i]) for i in (0, 1)]
+        if not all(math.isfinite(v) for v in spans):
+            raise ValueError("Non-finite extent")
+        detail["plan_extents_xy"] = spans
+        if min(spans) <= 0.001:
+            detail["display_warning"] = "当前门窗平面投影在一个方向无宽度，请核对天正门窗样式及开启线。"
+    except Exception:
+        # The insert and wall references have already been verified. A display
+        # diagnostic failure must not make clients repeat an existing opening.
+        detail["display_warning"] = "洞口已插入，未取得平面显示范围，请核对图面。"
+    return detail
+
+
 def insert_opening(name, args, doc):
     door = name == "door_insert"
     x, y = args["wall_x"], args["wall_y"]
@@ -123,7 +141,8 @@ def insert_opening(name, args, doc):
                                (member (cons 330 wall) ed)
                                (member (cons 330 e) (entget wall)))))) nil))
            (if (and err (not (vl-catch-all-error-p err)))
-             (strcat "O:" (cdr (assoc 5 (entget wall))) ":" (cdr (assoc 5 ed)))
+             (strcat "O:" (cdr (assoc 5 (entget wall))) ":" (cdr (assoc 5 ed)) ":"
+                     (if (assoc 1 ed) (cdr (assoc 1 ed)) ""))
              (progn
                (entdel e)
                (if (or (entget e) (member (cons 330 e) (entget wall)))
@@ -136,9 +155,9 @@ def insert_opening(name, args, doc):
         result = evaluate(doc, create)
     finally:
         doc.EndUndoMark()
-    match = re.fullmatch(r"O:([0-9A-Fa-f]+):([0-9A-Fa-f]+)", result)
+    match = re.fullmatch(r"O:([0-9A-Fa-f]+):([0-9A-Fa-f]+):(.*)", result)
     if not match:
         raise RuntimeError(result)
     return {"success": True, "entity_type": "TCH_OPENING", "kind": "door" if door else "window",
             "handle": match[2], "wall_handle": match[1], "wall_x": x, "wall_y": y,
-            "width": width, "height": height, "sill": sill}
+            "width": width, "height": height, "sill": sill, **plan_display(doc, match[2], match[3])}

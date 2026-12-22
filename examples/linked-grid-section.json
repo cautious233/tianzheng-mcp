@@ -1,0 +1,40 @@
+{
+  "drawing": "C:\\CAD\\T20-sample.dwg",
+  "dry_run": true,
+  "steps": [
+    {
+      "tool": "axis_create",
+      "args": {
+        "origin_x": 0,
+        "origin_y": 0,
+        "bays": [4800, 5400, 5100],
+        "depths": [4500, 4200],
+        "radius": 500,
+        "offset": 1050,
+        "extension": 1400
+      }
+    },
+    {"tool": "wall_create_rect", "args": {"x": 0, "y": 0, "width": 15300, "depth": 8700, "thickness": 240}},
+    {"tool": "wall_create", "args": {"points": [[4800, 0], [4800, 8700]], "thickness": 200}},
+    {"tool": "wall_create", "args": {"points": [[10200, 0], [10200, 8700]], "thickness": 200}},
+    {"tool": "door_insert", "args": {"wall_x": 7500, "wall_y": 0, "width": 1200, "height": 2100}},
+    {"tool": "door_insert", "args": {"wall_x": 4800, "wall_y": 3200, "width": 900, "height": 2100}},
+    {"tool": "door_insert", "args": {"wall_x": 10200, "wall_y": 5800, "width": 900, "height": 2100}},
+    {"tool": "window_insert", "args": {"wall_x": 2400, "wall_y": 8700, "width": 2100, "height": 1500}},
+    {"tool": "window_insert", "args": {"wall_x": 7500, "wall_y": 8700, "width": 2400, "height": 1500}},
+    {"tool": "window_insert", "args": {"wall_x": 12750, "wall_y": 8700, "width": 2100, "height": 1500}},
+    {"tool": "window_insert", "args": {"wall_x": 2400, "wall_y": 0, "width": 2100, "height": 1500}},
+    {"tool": "window_insert", "args": {"wall_x": 12750, "wall_y": 0, "width": 2100, "height": 1500}},
+    {
+      "tool": "native_section",
+      "args": {
+        "points": [[-1700, 1850], [2350, 1850], [2350, 6650], [7550, 6650], [7550, 2700], [12500, 2700], [12500, 6750], [17000, 6750]],
+        "direction": [0, 3800],
+        "text": "Ⅰ",
+        "show_line": true,
+        "corner_labels": false,
+        "height": 5
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="AutoCAD" ProductType="Application"
+    Name="T20 MCP Native" AppVersion="1.3.0"
+    Description="Native drawing operations and axis associations for T20 V9"
+    Author="Tianzheng MCP contributors" ProductCode="{C9CE4843-1F58-4658-BDD4-577A189CA312}"
+    UpgradeCode="{AB340983-4D71-4F76-8B45-12997BF55FB7}">
+  <CompanyDetails Name="Tianzheng MCP contributors" Url="https://github.com/cautious233/tianzheng-mcp" />
+  <Components>
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.3" SeriesMax="R24.3" />
+    <ComponentEntry AppName="T20McpNative" Version="1.3.0"
+        AppType=".Net" ModuleName="./Contents/Windows/T20McpNative.dll"
+        LoadReasons="LoadOnAutoCADStartup" />
+  </Components>
+</ApplicationPackage>

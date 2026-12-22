@@ -52,45 +52,6 @@ def row_label(index):
     return result
 
 
-def axes(doc, xs, ys, created):
-    axes_layer = layer(doc, "DOTE")
-    labels_layer = layer(doc, "AXIS_TEXT")
-    scale = min(min(b-a for a, b in zip(xs, xs[1:])),
-                min(b-a for a, b in zip(ys, ys[1:])))
-    radius = min(300.0, scale / 5)
-    extension = 3 * radius
-    # Keep a project's existing axis linetype. The stock V9 template supplies CENTERX2 (4 units per cycle).
-    use_center = (doc.Layers.Item(axes_layer).Linetype.casefold()=="continuous"
-                  and any(lt.Name.upper()=="CENTERX2" for lt in doc.Linetypes))
-    ltscale = float(doc.GetVariable("LTSCALE"))
-    lines, labels = [], []
-    specs = [(x, ys[0]-extension, x, ys[-1]+extension, x, ys[0]-extension-radius, str(i))
-             for i,x in enumerate(xs, 1)]
-    specs += [(xs[0]-extension, y, xs[-1]+extension, y, xs[0]-extension-radius, y, row_label(i))
-              for i,y in enumerate(ys, 1)]
-    for x1,y1,x2,y2,cx,cy,label_text in specs:
-        line = doc.ModelSpace.AddLine(point(x1,y1), point(x2,y2))
-        created.append(line)
-        line.Layer = axes_layer
-        if use_center:
-            line.Linetype = "CENTERX2"
-            line.LinetypeScale = min(1500.0,scale/2)/(4*ltscale)
-        if not all(equal(a,b) for a,b in zip((*line.StartPoint,*line.EndPoint),(x1,y1,0,x2,y2,0))):
-            raise RuntimeError("Axis endpoints did not match.")
-        lines.append(line.Handle)
-        center = point(cx,cy)
-        circle = doc.ModelSpace.AddCircle(center, radius)
-        created.append(circle)
-        circle.Layer = labels_layer
-        text = doc.ModelSpace.AddText(label_text, center, min(radius, 2.3*radius/len(label_text)))
-        created.append(text)
-        text.Layer = labels_layer
-        text.Alignment = 10  # acAlignmentMiddleCenter
-        text.TextAlignmentPoint = center
-        labels.append({"label":text.TextString, "circle":circle.Handle, "text":text.Handle})
-    return {"axis_handles":lines, "labels":labels, "x_stations":xs, "y_stations":ys}
-
-
 def columns(doc, centers, args, created):
     width, depth, height = [number(args.get(k,v)) for k,v in (("width",600),("depth",600),("height",3000))]
     if min(width, depth, height) <= 0:
@@ -185,6 +146,9 @@ def dimension(doc, args, created):
 
 
 def draw(name,args,doc):
+    if name == "axis_create":
+        from native_bridge import grid
+        return grid(doc, args)
     if doc.GetVariable("TILEMODE") != 1 or doc.ReadOnly:
         raise ValueError("Open a writable model-space drawing.")
     if doc.GetVariable("UNDOCTL") & 8 or not doc.GetVariable("UNDOCTL") & 1:
@@ -194,13 +158,10 @@ def draw(name,args,doc):
     doc.StartUndoMark()
     try:
         wait_for_idle(doc)
-        if name in ("axis_create","column_create_grid"):
+        if name == "column_create_grid":
             xs = stations(args.get("origin_x",0),args["bays"])
             ys = stations(args.get("origin_y",0),args["depths"])
-            if name == "axis_create":
-                result = axes(doc,xs,ys,created)
-            else:
-                result = columns(doc,[(x,y) for x in xs for y in ys],args,created)
+            result = columns(doc,[(x,y) for x in xs for y in ys],args,created)
         elif name == "column_create":
             result = columns(doc,[(number(args["cx"]),number(args["cy"]))],args,created)
         elif name == "dimension_create":

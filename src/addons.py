@@ -73,28 +73,55 @@ add("create_custom_axis_grid", "由开间进深创建 DOTE 轴线，轴号另标
     origin=PT, x_spacings=array(POS), y_spacings=array(POS), extension={"type":"number","minimum":0})
 add("create_parking_spaces", "按起终点调用天正车位命令，返回对象增量，非车位合规审核",
     parking.create_parking_spaces, "start_point end_point", True, start_point=PT, end_point=PT)
-add("number_parking_spaces", "按给定顺序以本图天正文字模板给矩形车位居中编号，独立文字无动态关联",
-    None, "handles template_handle", True, handles=array(HANDLE),template_handle=HANDLE,
+add("parking_links", "核对矩形车位、关联文字及居中状态。", None,
+    "drawing handles", drawing=DOC, handles=array(HANDLE))
+add("number_parking_spaces", "按给定顺序用天正文字标注矩形车位，编号居中并随车位移动。旧模板仅用于获取字高。",
+    None, "handles", True, handles=array(HANDLE),template_handle=HANDLE, height=POS,
     prefix={"type":"string"},start={"type":"integer","minimum":0},digits={"type":"integer","minimum":1,"maximum":8})
 add("list_plot_devices", "查询出图设备", plot_export.list_plot_devices)
 add("export_pdf", "当前布局输出到新的本地 PDF 文件，会修改该布局打印参数", None,
     "path", True, path=S, config=S, media=S, plot_style=S)
 add("audit_drawing", "核对模型空间内门窗双向宿主关系、楼梯级数与对象类型", None)
 add("read_rooms", "读取已识别房间的名称、编号、面积、周长，不打开对话框", None)
-add("native_text", "复制本图已有天正单行文字，设置插入点、内容、可选纸面字高", None,
-    "template_handle point text", True, template_handle=HANDLE, point=PT, text=S, height=POS)
+add("native_text", "直接创建天正单行文字，默认纸面字高 3.5 mm。仅显式传模板时复制本图文字。", None,
+    "point text", True, template_handle=HANDLE, point=PT, text=S, height=POS)
 add("native_leader", "三点天正引线，起点、折点、尾点", None, "points text", True,
     points=array(PT,3,3), text=S, below={"type":"string"}, height=POS)
 add("native_elevation", "天正标高，两点定位，标高文字按输入保留", None,
     "points text", True, points=array(PT,2,2), text=S, height=POS)
 add("native_index", "天正索引，三点定位及上下栏编号", None,
     "points index sheet", True, points=array(PT,3,3), index=S, sheet=S, height=POS)
-add("number_axes","对同方向 DOTE 轴线批量编号。用引线向上的天正轴号和水平天正文字作模板，两个独立对象，不联动。",
-    None,"handles axis_template text_template side",True,handles=array(HANDLE,1,80),
-    axis_template=HANDLE,text_template=HANDLE,side={"enum":["south","north","west","east"]},
-    start={"type":"integer","minimum":1,"maximum":9999},labels=array(S,1,80),offset=POS)
-add("native_section", "天正剖切符。两点直剖，折剖可给同形 template_handle，未给模板时依赖连续模式。direction 指定剖视侧点", None,
-    "points direction text", True, points=array(PT,2,64), direction=PT, text=S, template_handle=HANDLE)
+add("number_axes", "按方位给同向 DOTE 直轴线编号，斜轴用 start/end 按传入顺序编号。生成内置文字的天正轴号，随轴线移动及拉伸。offset 为端点到圆心的模型距离。旧模板参数可省略。",
+    None, "handles side", True, handles=array(HANDLE,1,80), axis_template=HANDLE,
+    text_template=dict(HANDLE, deprecated=True), side={"enum":["south","north","west","east","start","end"]},
+    start={"type":"integer","minimum":1,"maximum":9999}, labels=array(S,1,80), offset=POS, radius=POS)
+add("axis_links", "只读核对指定轴线、两端轴号、圆心和对齐情况。不会修复或新增对象。",
+    None, "drawing handles", drawing=DOC, handles=array(HANDLE))
+add("axis_bind", "绑定已有天正单圆轴号，默认仅预览。分离文字用 text_handle。仅旧版 AXIS_TEXT 圆加居中 TEXT 传 cad_circle=true。apply=true 合并并移除指定独立文字，旧 CAD 圆同时替换成天正轴号。失败回滚。",
+    None, "bindings", True,
+    bindings=array(schema(dict(axis=HANDLE, bubble=HANDLE, endpoint={"enum":["start","end"]},
+                               text_handle=HANDLE, cad_circle={"type":"boolean","default":False}),
+                          ["axis","bubble","endpoint"]), 1, 80),
+    apply={"type":"boolean","default":False})
+TOOLS["axis_bind"].schema["properties"]["bindings"]["items"].update({
+    "if":{"required":["cad_circle"],"properties":{"cad_circle":{"const":True}}},
+    "then":{"required":["text_handle"]}})
+add("sync_axes", "按指定轴线修复已有联动轴号的位置。适用于未加载插件时改动过的图纸。",
+    None, "handles", True, handles=array(HANDLE))
+add("axis_update", "给出新端点修改 DOTE 直轴线，或用 label 同步修改两端已关联的轴号。端点顺序决定轴号归属。",
+    None, "handle", True, handle=HANDLE, points=array(PT,2,2), label=S)
+TOOLS["axis_update"].schema["anyOf"] = [{"required":["points"]}, {"required":["label"]}]
+add("native_section", "按顺序指定 2–255 个 WCS 点（含首尾），生成一个连续天正剖切符。direction 为首段剖视侧点。传 handle 原位改折点、朝向和编号。仅显式 template_handle 走旧版同形复制。",
+    None, "points direction text", True, points=array(PT,2,255), direction=PT, text=S,
+    handle=HANDLE, template_handle=HANDLE, show_line={"type":"boolean"}, corner_labels={"type":"boolean"},
+    height={"type":"number","exclusiveMinimum":0,"maximum":100})
+TOOLS["native_section"].schema["not"] = {
+    "required":["template_handle"],
+    "anyOf":[{"required":[key]} for key in ("handle","show_line","height","corner_labels")]}
+add("read_section", "只读回查天正剖切符每个折点、编号和两端剖视角（弧度）。",
+    None, "drawing handle", drawing=DOC, handle=HANDLE)
+add("native_status", "检查当前图纸的进程内扩展、轴号监听与实例注册状态。",
+    None, "drawing", drawing=DOC)
 add("step_create", "两点创建天正室外台阶，使用当前天正默认参数", None,
     "points", True, points=array(PT,2,2))
 add("ramp_create", "按点插入天正坡道，使用当前天正默认参数", None,
@@ -128,9 +155,14 @@ def invoke(name, args, app, doc):
     entry = TOOLS[name]
     data = dict(args)
     json.dumps(data, allow_nan=False)
-    if entry.write:
+    if name == "axis_bind" and ("drawing" not in data or type(data.get("apply", False)) is not bool):
+        raise ValueError("Expected drawing and an optional boolean apply.")
+    write = entry.write and (name != "axis_bind" or data.get("apply") is True)
+    if write:
         check_target(doc, data.pop("drawing"))
-    with acad_conn.bind(app, doc, entry.write):
+    elif "drawing" in data and str(doc.FullName).casefold() != data.pop("drawing").casefold():
+        raise ValueError("Active document differs from drawing.")
+    with acad_conn.bind(app, doc, write):
         if entry.fn:
             if name == "create_parking_spaces":
                 before = doc.ModelSpace.Count
@@ -167,7 +199,7 @@ def invoke(name, args, app, doc):
         return run(doc, name, data)
 
 
-BATCH = {"number_axes","wall_create","wall_create_rect","door_insert","window_insert","column_create",
+BATCH = {"axis_create","number_axes","axis_update","sync_axes","wall_create","wall_create_rect","door_insert","window_insert","column_create",
          "column_create_grid","dimension_create","stair_create","slab_create","beam_create",
          "native_leader","native_elevation","native_text","native_index","native_section",
          "stair_display","set_wall_width","ensure_layers","set_entity_layer","balcony_create","step_create",

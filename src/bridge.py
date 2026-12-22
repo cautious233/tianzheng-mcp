@@ -88,7 +88,8 @@ def _applications():
             yield win32com.client.GetActiveObject(progid)
         except (pythoncom.com_error, AttributeError):
             continue
-    yield from discovery.running_documents(pythoncom, win32com.client.Dispatch)
+    yield from discovery.running_documents(pythoncom, win32com.client.Dispatch,
+                                           lambda h: win32process.GetWindowThreadProcessId(h)[1])
 
 
 def _sessions():
@@ -128,7 +129,7 @@ def run_in_desktop(name, args):
             sessions.append(dict(pid=pid, kernel=kernel, acad_version=app.Version,
                                  drawing=doc.Name if doc else None, full_name=doc.FullName if doc else None))
         missing = sorted(_window_pids() - found.keys())
-        detail = {"version":"1.2.1", "gui_fallback":False, "sessions":sessions,
+        detail = {"version":"1.3.0", "gui_fallback":False, "sessions":sessions,
                   "unregistered_pids":missing, "tarch_loaded":bool(found)}
         if len(sessions)==1:
             detail.update(sessions[0])
@@ -138,7 +139,10 @@ def run_in_desktop(name, args):
         else:
             detail["detail"] = "Multiple instances. Supply drawing using an active full_name."
         return detail
-    if len(found)>1 and args.get("drawing") and (name in addons.TOOLS or name in {"room_create","room_detect"}):
+    if not args.get("drawing") and len(found) == 1 and _window_pids() - found.keys():
+        raise RuntimeError("Unregistered T20 instance detected. Supply a unique active drawing path.")
+    if len(found)>1 and args.get("drawing"):
+        # Only active documents may be selected. Never activate another tab.
         found = {k:v for k,v in found.items() if v[0].Documents.Count and
                  str(v[0].ActiveDocument.FullName).casefold()==args["drawing"].casefold()}
     if len(found)!=1:
@@ -159,7 +163,7 @@ def run_in_desktop(name, args):
 
 
 def route(name, args, app, doc):
-    if name in {"room_create", "room_detect"} and "drawing" in args:
+    if name not in addons.TOOLS and "drawing" in args:
         addons.check_target(doc,args["drawing"])
     if name in addons.TOOLS:
         return addons.invoke(name, args, app, doc)

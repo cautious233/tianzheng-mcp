@@ -292,6 +292,11 @@ def _room_in_view(d,a,rows=None):
 
 
 def draw(name,a,d):
+    if name == "beam_create" and not a.get("use_template"):
+        from native_bridge import call
+        return call(d, name, points=[[a["x1"], a["y1"]], [a["x2"], a["y2"]]],
+                    width=a.get("width",300), depth=a.get("depth",700),
+                    top=a.get("top_elevation",2800))
     if d.ReadOnly or d.GetVariable("TILEMODE")!=1:raise ValueError("Open a writable model-space drawing.")
     if d.GetVariable("UNDOCTL")&8 or not d.GetVariable("UNDOCTL")&1:
         raise RuntimeError("An independent undo group is required.")

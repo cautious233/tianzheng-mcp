@@ -32,3 +32,8 @@ Thumbs.db
 /jobs/
 !/src/beam_1000_t20.dwg
 !/src/rect_column_t20.dwg
+
+# Locally built host extension and vendor runtime
+/native/*.dll
+/native/*.pdb
+/native/*.arx

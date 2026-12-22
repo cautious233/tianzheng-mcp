@@ -1,13 +1,20 @@
 """Read-only desktop discovery. Never open a document or launch another CAD process."""
 from pathlib import Path
+import re
 
 
-def running_documents(com, dispatch):
+def running_documents(com, dispatch, window_pid=None):
     rot = com.GetRunningObjectTable()
     context = com.CreateBindCtx(0)
     for moniker in rot.EnumRunning():
         try:
             name = moniker.GetDisplayName(context, None)
+            registered = re.fullmatch(r"!T20Mcp\.V1\.([1-9][0-9]{0,9})", name)
+            if registered and window_pid:
+                app = dispatch(rot.GetObject(moniker).QueryInterface(com.IID_IDispatch))
+                if window_pid(int(app.HWND)) == int(registered[1]):
+                    yield app
+                continue
             if not name.lower().endswith(".dwg"):
                 continue
             # GetObject(path) could open the file. Only bind to an existing ROT entry.
@@ -15,7 +22,7 @@ def running_documents(com, dispatch):
             doc = dispatch(obj)
             if str(doc.FullName).casefold() == name.casefold():
                 yield doc.Application
-        except (com.com_error, AttributeError, TypeError):
+        except (com.com_error, AttributeError, TypeError, ValueError, OSError):
             continue
 
 

@@ -30,9 +30,13 @@ async def handle_list_tools() -> list[types.Tool]:
 def all_tools() -> list[types.Tool]:
     tools = core_tools()
     for tool in tools:
+        if tool.name == "beam_create":
+            tool.inputSchema["properties"]["use_template"] = {"type":"boolean","default":False}
+            tool.description += " 默认直接创建，use_template=true 使用旧版单梁模板。"
+        if tool.name not in {"tarch_status", "eval_lisp", "list_entities"}:
+            tool.inputSchema["properties"]["drawing"] = addons.DOC
         if tool.name in ("room_create", "room_detect"):
             tool.inputSchema["properties"]["allow_dialog"] = {"type":"boolean","default":False}
-            tool.inputSchema["properties"]["drawing"] = addons.DOC
             if tool.name=="room_detect":
                 tool.inputSchema["properties"].update(points=addons.array(addons.PT,1,32),
                                                       wall_handles=addons.array(addons.HANDLE,1,512))
@@ -65,8 +69,11 @@ def core_tools() -> list[types.Tool]:
             inputSchema={"type":"object","properties":{"wall_x":{"type":"number"},"wall_y":{"type":"number"},"width":{"type":"number","default":900},"height":{"type":"number","default":2100}},"required":["wall_x","wall_y"]}),
 
         # ── 轴网 ──
-        types.Tool(name="axis_create", description="创建带轴号的正交轴网。轴线为 DOTE 图层的 LINE；轴号为可编辑圆和文字",
-            inputSchema={"type":"object","properties":{"origin_x":{"type":"number","default":0},"origin_y":{"type":"number","default":0},"bays":{"type":"array","items":{"type":"number"}},"depths":{"type":"array","items":{"type":"number"}}},"required":["bays","depths"]}),
+        types.Tool(name="axis_create", description="创建 DOTE 正交轴网及联动天正轴号。可选圆半径、端点至圆心距离、轴线外伸量，单位为模型毫米。",
+            inputSchema=addons.schema(dict(origin_x=addons.N, origin_y=addons.N,
+                bays=addons.array(addons.POS,1,127), depths=addons.array(addons.POS,1,127),
+                radius=addons.POS, offset=addons.POS, extension={"type":"number","minimum":0},
+                drawing=addons.DOC), ["bays","depths"])),
 
         # ── 楼梯 ──
         types.Tool(name="stair_create", description="创建天正原生楼梯。x/y 为原生插入基点；width 为单个梯段宽；length 为各跑水平踏面长度之和（不含平台）；steps 为总踢面数。所有长度单位毫米。",
@@ -110,9 +117,6 @@ WALL_LISP = """
 
 # 柱子用 TGColumn 命令
 COLUMN_LISP = '(command "TGColumn" (list {cx:.1f} {cy:.1f}) "{w:.0f}" "{d:.0f}" "{h:.0f}")'
-
-# 轴网用 -T71_TAxisGrid
-AXIS_LISP = '(command "-T71_TAxisGrid" "{nb}" "{bays_str}" "{nd}" "{depths_str}" (list {ox:.0f} {oy:.0f}))'
 
 # 门窗
 WINDOW_LISP = '(command "TGInsertWindow" (list {wx:.1f} {wy:.1f}) "{w:.0f}" "{h:.0f}" "{s:.0f}")'
@@ -207,15 +211,6 @@ def _dispatch(name: str, a: dict) -> dict:
         send_cmd(DOOR_LISP.format(dx=a["wall_x"],dy=a["wall_y"],w=a.get("width",900),h=a.get("height",2100)))
         return {"success":True,"message":"门已插入"}
 
-    # ── 轴网 ──
-    if name == "axis_create":
-        ox,oy = a.get("origin_x",0),a.get("origin_y",0)
-        bays,depths = a["bays"],a["depths"]
-        bays_str = " ".join(str(b) for b in bays)
-        depths_str = " ".join(str(d) for d in depths)
-        send_cmd(AXIS_LISP.format(nb=len(bays),bays_str=bays_str,nd=len(depths),depths_str=depths_str,ox=ox,oy=oy), timeout=2.0)
-        return {"success":True,"message":f"轴网 {len(bays)}x{len(depths)} 已创建"}
-
     # ── 楼梯 ──
     if name == "stair_create":
         send_cmd(STAIR_LISP.format(x=a["x"],y=a["y"],width=a.get("width",1200),length=a.get("length",5400),steps=a.get("steps",18),type=a.get("type",1)), timeout=2.0)
@@ -273,7 +268,7 @@ def _dispatch(name: str, a: dict) -> dict:
 # ═══════════════════════════════════════════
 
 async def main():
-    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.2.1",
+    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.3.0",
         capabilities=server.get_capabilities(notification_options=NotificationOptions(), experimental_capabilities={}))
     logger.info("Tianzheng T20 V9 MCP Server starting (stdio) ...")
     async with stdio_server() as (read_stream, write_stream):
