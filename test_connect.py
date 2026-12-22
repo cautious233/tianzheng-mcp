@@ -15,7 +15,14 @@ async def check():
         info = await session.initialize()
         tools = await session.list_tools()
         names = {tool.name for tool in tools.tools}
-        assert len(names) == 19 and {"tarch_status", "room_detect", "stair_create", "beam_create", "slab_create"} <= names
+        assert len(names) == 52 and {"tarch_status", "room_detect", "stair_create", "beam_create", "slab_create"} <= names
+        assert {"native_section","native_leader","audit_drawing","set_wall_width","build_plan","read_rooms"} <= names
+        assert not any(x.startswith("gui_") for x in names)
+        preview = await session.call_tool("preview_natural_language", {"text":"画楼板 0,0 8000,0 8000,6000 0,6000，板厚 120"})
+        assert json.loads(preview.content[0].text)["intent"] == "draw_slab"
+        spec = {"drawing":"check.dwg","dry_run":True,"steps":[{"tool":"wall_create","args":{"points":[[0,0],[4000,0]]}}]}
+        plan = await session.call_tool("build_plan", spec)
+        assert json.loads(plan.content[0].text)["checked"] == 1
         reply = await session.call_tool("tarch_status", {})
         status = json.loads(reply.content[0].text)
         if reply.isError or not isinstance(status.get("tarch_loaded"), bool):

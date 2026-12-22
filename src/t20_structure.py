@@ -135,7 +135,9 @@ def room_rows(d):
     return rows
 
 
-def detect(d):
+def detect(d,allow_dialog=False):
+    if allow_dialog is not True:
+        raise ValueError("Room detection requires the T20 dialog. Use read_rooms for existing rooms, or explicitly allow_dialog=true.")
     from t20_room_dialog import run
     if evaluate(d,'(if (ssget "_X" \'((0 . "TCH_WALL") (410 . "Model"))) "YES" "NO")')=="NO":
         return []
@@ -189,7 +191,7 @@ def room(d,a):
         if not poly.Closed or not contains_ring(poly,p):raise ValueError("Pick a point strictly inside an enclosed room.")
         rows=room_rows(d);hits=[r for r in rows if contains_ring(poly,r["label_xy"])]
         if not hits:
-            hits=[r for r in detect(d) if contains_ring(poly,r["label_xy"])]
+            hits=[r for r in detect(d,a.get("allow_dialog")) if contains_ring(poly,r["label_xy"])]
         if len(hits)!=1:raise ValueError("No unique native room inside this enclosure.")
         r=hits[0];o=d.HandleToObject(r["handle"]);o.Name=name
         if o.Name!=name:raise RuntimeError("Native room name did not match.")
@@ -210,7 +212,7 @@ def draw(name,a,d):
     try:
         wait_for_idle(d)
         if name=="room_detect":
-            rows=detect(d);result=dict(rooms=rows,count=len(rows))
+            rows=detect(d,a.get("allow_dialog"));result=dict(rooms=rows,count=len(rows))
         else:
             result={"stair_create":stairs,"room_create":room,"beam_create":beam,"slab_create":slab}[name](d,a)
         wait_for_idle(d)

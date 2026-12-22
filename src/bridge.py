@@ -12,6 +12,7 @@ from uuid import UUID
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import server
+import addons
 import utils
 import pythoncom
 import win32api
@@ -24,16 +25,41 @@ T20 = Path(os.environ.get("TARCH_T20_HOME", r"C:\Tangent\TArchT20V9"))
 
 
 def desktop_call(name, args):
+    # A worker can finish writing result.json before Task Scheduler marks it
+    # idle. IgnoreNew deployments would silently drop the very next job.
+    with (JOBS / "submit.lock").open("a+b") as outgoing:
+        deadline = time.monotonic() + 30
+        while True:
+            outgoing.seek(0)
+            try:
+                msvcrt.locking(outgoing.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Queue busy. No job submitted.")
+                time.sleep(0.2)
+        return submit(name, args)
+
+
+def submit(name, args):
     from uuid import uuid4
+    scheduler = win32com.client.Dispatch("Schedule.Service")
+    scheduler.Connect()
+    task = scheduler.GetFolder("\\").GetTask(TASK)
+    until = time.monotonic() + 30
+    while task.State != 3 or task.GetInstances(0).Count:
+        if time.monotonic() >= until:
+            raise TimeoutError("Desktop worker still active. No job submitted.")
+        time.sleep(0.1)
     job = uuid4().hex
     folder = JOBS / job
     folder.mkdir()
-    request = {"name": name, "args": args, "expires": time.time() + 30}
-    (folder / "request.json").write_text(json.dumps(request), encoding="utf-8")
-    scheduler = win32com.client.Dispatch("Schedule.Service")
-    scheduler.Connect()
-    scheduler.GetFolder("\\").GetTask(TASK).Run(job)
-    deadline = time.monotonic() + 150
+    request = {"name":name,"args":args,"expires":time.time()+30}
+    temp = folder / "request.tmp"
+    temp.write_text(json.dumps(request, allow_nan=False), encoding="utf-8")
+    os.replace(temp, folder / "request.json")
+    task.Run(job)
+    deadline = time.monotonic() + (600 if name == "build_plan" else 150)
     result = folder / "result.json"
     while not result.exists():
         if time.monotonic() > deadline:
@@ -61,7 +87,7 @@ def active_t20():
                 proc.Close()
             if kernel:
                 found[pid] = app, hwnd, str(kernel)
-        except pythoncom.com_error:
+        except (pythoncom.com_error, AttributeError):
             continue
     if not found:
         return None
@@ -77,24 +103,41 @@ def run_in_desktop(name, args):
             return {"tarch_loaded": False, "detail": "No active AutoCAD with the T20 V9 kernel in this desktop."}
         raise RuntimeError("Open the intended drawing in T20 Architecture V9 first.")
     pid, (app, hwnd, kernel) = session
+    if name == "tarch_status" and not app.Documents.Count:
+        return {"tarch_loaded": True, "pid":pid, "drawing":None, "full_name":None}
     if name == "tarch_status":
         return {"tarch_loaded": True, "kernel": kernel, "pid": pid, "acad_version": app.Version,
-                "drawing": app.ActiveDocument.Name}
+                "drawing": app.ActiveDocument.Name, "full_name": app.ActiveDocument.FullName,
+                "version": "1.2.0", "gui_fallback": False}
     if not app.GetAcadState().IsQuiescent:
         raise RuntimeError("AutoCAD is busy. Finish its current command before retrying.")
     utils._acad, utils._hwnd, utils._ok = app, hwnd, True
+    doc = app.ActiveDocument
+    def execute(tool, params):
+        addons.check_target(app.ActiveDocument,args["drawing"])
+        if not app.GetAcadState().IsQuiescent or doc.GetVariable("CMDACTIVE"):
+            raise RuntimeError("CAD busy; no ESC sent.")
+        return route(tool, params, app, doc)
+    if name == "build_plan":
+        return addons.batch(args,{t.name:t.inputSchema for t in server.all_tools()},execute)
+    return route(name, args, app, doc)
+
+
+def route(name, args, app, doc):
+    if name in addons.TOOLS:
+        return addons.invoke(name, args, app, doc)
     if name in {"wall_create", "wall_create_rect"}:
         from t20_walls import wall_segments
-        return wall_segments(name, args, app.ActiveDocument)
+        return wall_segments(name, args, doc)
     if name in {"door_insert", "window_insert"}:
         from t20_openings import insert_opening
-        return insert_opening(name, args, app.ActiveDocument)
+        return insert_opening(name, args, doc)
     if name in {"column_create", "column_create_grid", "axis_create", "dimension_create", "text_create"}:
         from t20_plan import draw
-        return draw(name, args, app.ActiveDocument)
+        return draw(name, args, doc)
     if name in {"stair_create", "room_detect", "room_create", "beam_create", "slab_create"}:
         from t20_structure import draw
-        return draw(name, args, app.ActiveDocument)
+        return draw(name, args, doc)
     return server._dispatch(name, args)
 
 

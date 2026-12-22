@@ -6,7 +6,7 @@ from win32com.client import gencache
 logger = logging.getLogger("tarch-mcp")
 
 _user32 = ctypes.windll.user32
-_VK_ESCAPE, _KEYEVENTF_KEYUP, _WM_CANCELMODE = 0x1B, 0x0002, 0x001F
+
 
 _acad, _hwnd, _ok = None, None, False
 
@@ -28,12 +28,8 @@ def ensure_ready(n=5):
         try:
             if app.GetAcadState().IsQuiescent: return True
         except: pass
-        if _hwnd: _user32.SendMessageW(_hwnd, _WM_CANCELMODE, 0, 0)
-        for _ in range(2):
-            ctypes.windll.user32.keybd_event(_VK_ESCAPE, 0, 0, 0); time.sleep(0.03)
-            ctypes.windll.user32.keybd_event(_VK_ESCAPE, 0, _KEYEVENTF_KEYUP, 0); time.sleep(0.08)
         time.sleep(0.3)
-    return False
+    raise RuntimeError("CAD busy; finish the current command first.")
 
 def lisp_eval(code: str, timeout=1.5) -> str:
     """执行 LISP 代码, 结果写入临时文件 → 返回文件内容"""

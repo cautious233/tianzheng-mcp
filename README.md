@@ -4,7 +4,50 @@
 
 本项目是 [fanbingqian/tianzheng-mcp](https://github.com/fanbingqian/tianzheng-mcp) 的 MIT 许可分支。v1.1.0 基于上游提交 `4388e16`，适配中文天正建筑 T20 V9 和 AutoCAD 2024（64 位）。其他天正版本及其他 AutoCAD 宿主尚待验证。
 
-## 可以做什么
+## 1.2.0 合并版
+
+保留原有 19 个工具名，新增 33 个接口。通过 MCP stdio 传入结构化参数，在登录桌面上用 COM、AutoLISP 和天正命令执行。不会接管键盘或鼠标，不依赖截屏识别。选用的 Yzm889 模块、修改和 MIT 许可见 [第三方说明](THIRD_PARTY.md)。本版可直接使用解压后的源码目录。安装时请确认目录中包含 `src/addons.py` 和两个 DWG 模板。
+
+| 操作 | 新工具 |
+|---|---|
+| 查图和校核 | `entity_type_histogram`、`list_tianzheng_entities`、`inspect_entity`、`list_block_entities`、`measure_entity`、`audit_drawing`、`read_rooms` |
+| 墙与门窗 | `get_wall_width`、`set_wall_width`、`refresh_opening_width` |
+| 图层和轴线 | `list_layers`、`ensure_layers`、`set_entity_layer`、`create_custom_axis_grid` |
+| 模板 | `scan_templates`、`clone_from_template`、`register_opening_template`、`list_opening_templates` |
+| 天正标注 | `native_text`、`native_leader`、`native_elevation`、`native_index`、`native_section` |
+| 构件 | `stair_display`、`step_create`、`ramp_create`、`balcony_create` |
+| 车位 | `create_parking_spaces`、`number_parking_spaces` |
+| 出图及批量 | `list_plot_devices`、`export_pdf`、`preview_natural_language`、`build_plan` |
+
+### 操作顺序
+
+1. 用 `tarch_status` 读取活动图的 `full_name`。新增写工具的 `drawing` 必须传回这个值。先在副本操作，原有单项接口仍面向当前图。
+2. 批量执行用 `build_plan`。先传 `dry_run=true` 检查所有参数的 JSON 结构，通过后传 `false` 执行。以下为示例，实际图名需替换。按步核验，遇错停止，已成功的步骤保留。单批最多 80 步。超时或部分失败时先读回图纸再决定是否补做。
+3. `audit_drawing` 核对模型空间门窗与墙体的双向引用、三跑整梯级数和对象分类。不能替代图面、尺寸和规范审查。按墙向投影的测量结果只供辅助判断。
+4. `export_pdf` 仅允许新的本地 PDF 路径和 DWG To PDF.pc3，按当前布局范围出图。该操作会调整当前打印设置。请另核图纸内容，文件头通过不能证明没有漏印。
+
+```json
+{
+  "drawing": "C:\\CAD\\check.dwg",
+  "dry_run": true,
+  "steps": [
+    {"tool": "wall_create", "args": {"points": [[0,0],[9000,0]], "thickness": 240}},
+    {"tool": "door_insert", "args": {"wall_x": 1800, "wall_y": 0, "width": 900}},
+    {"tool": "window_insert", "args": {"wall_x": 5600, "wall_y": 0, "width": 1800}}
+  ]
+}
+```
+
+### 使用边界
+
+- 读取已有房间用 `read_rooms`。重新搜索房间需要天正对话框，仅在 `room_detect` 或 `room_create` 显式传入 `allow_dialog=true` 后才允许启动该流程。批处理不调用对话框。服务不会自动发送 Esc。
+- `native_text` 使用本图模型空间已有的 TDbText 句柄作模板。旧版 `text_create` 仍生成 CAD TEXT。单行文字、标高、引线、索引和直剖已验证。折剖依赖现有连续模式，路径不一致时尝试撤销并报错。禁止把模板复制后宽度回读当成新墙已开洞的证据。
+- 自定义轴网生成 DOTE 轴线，原生轴号的纯命令路径未通过，未启用鼠标选轴。台阶、坡道、阳台使用当前天正默认参数。阳台传两点基线。三跑楼梯表达用 `stair_display` 修改。
+- 车位工具返回闭合 PKNG 多段线句柄。按顺序传给 `number_parking_spaces` 的 `handles`，同时给出天正文字 `template_handle`。可指定前缀、起始数和位数，生成独立天正文字，不随车位自动移动。
+- 预览只解析指令。解析器命令目录还包含未实现的命令，实际支持以 MCP 的 `tools/list` 为准。未引入第三方桌面控制、整套自然语言自动执行、自动套版或任意命令回退。
+- 升级后重新连接 MCP 刷新工具列表。离线回归可在安装依赖后设置 PYTHONPATH 为 src 并执行 `python -m unittest discover -s tests`。
+
+## 原有接口
 
 | 任务 | MCP 工具 | 支持范围 |
 |---|---|---|
@@ -24,14 +67,14 @@
 在当前 Windows 用户自己的目录中放置仓库，用这个用户登录桌面并运行天正。下面的命令使用 PowerShell 和 64 位 Python 3.12 或更高版本。
 
 ```powershell
-git clone https://github.com/cautious233/tianzheng-mcp.git
-cd tianzheng-mcp
+## 使用本版源码包解压后的目录
+cd tianzheng-mcp-1.2.0
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install "mcp>=1,<2" "pywin32>=306"
+.\.venv\Scripts\python.exe -m pip install "mcp>=1,<2" "pywin32>=306" "jsonschema>=4"
 .\.venv\Scripts\python.exe register_desktop.py
 ```
 
-隔离公网的工作站可在可联网的机器上下载仓库及对应 Windows x64、Python 版本的 wheels，再传入工作站，用 `pip install --no-index --find-links <wheel目录> mcp pywin32` 安装。CAD 操作通过本机 COM 完成。仓库中的两个 DWG 是生成矩形柱和等截面梁所需的单构件模板。
+隔离公网的工作站可在可联网的机器上下载仓库及对应 Windows x64、Python 版本的 wheels，再传入工作站，用 `pip install --no-index --find-links <wheel目录> mcp pywin32 jsonschema` 安装。CAD 操作通过本机 COM 完成。仓库中的两个 DWG 是生成矩形柱和等截面梁所需的单构件模板。
 
 默认天正安装目录为 `C:\Tangent\TArchT20V9`。自定义目录可在 Windows 用户环境变量中设置 `TARCH_T20_HOME`，随后重新登录 Windows。桌面任务以当前登录用户权限运行。建议把仓库和虚拟环境保存在仅该用户可写的位置。`eval_lisp` 能在当前图纸执行代码，应只向可信任的 MCP 客户端开放。
 
@@ -56,7 +99,7 @@ py -3.12 -m venv .venv
 ["-T", "-o", "BatchMode=yes", "cad-workstation", "C:/CAD/tianzheng-mcp/.venv/Scripts/python.exe", "C:/CAD/tianzheng-mcp/src/bridge.py"]
 ```
 
-可运行 `.\.venv\Scripts\python.exe test_connect.py` 验证 MCP 握手、19 项工具及桌面连通性。先调用 `tarch_status`，确认返回 `tarch_loaded: true` 及预期图名，再操作图纸。若任务超时，先在天正中检查图纸和当前命令。需要迁移安装目录时，先用 `Unregister-ScheduledTask -TaskName 'Tianzheng-MCP-T20V9-Desktop'` 注销本项目的任务，再从新位置运行注册脚本。
+可运行 `.\.venv\Scripts\python.exe test_connect.py` 验证 MCP 握手、52 项工具及桌面连通性。先调用 `tarch_status`，确认返回 `tarch_loaded: true` 及预期图名，再操作图纸。若任务超时，先在天正中检查图纸和当前命令。需要迁移安装目录时，先用 `Unregister-ScheduledTask -TaskName 'Tianzheng-MCP-T20V9-Desktop'` 注销本项目的任务，再从新位置运行注册脚本。
 
 ## 实测记录
 

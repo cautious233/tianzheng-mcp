@@ -3,6 +3,7 @@ import json, logging, sys, asyncio, os
 from typing import Any
 
 import mcp.types as types
+import addons
 from mcp.server import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
@@ -23,6 +24,19 @@ T30_LISP = "C:/Tangent/TArchT30V1/Lisp"
 
 @server.list_tools()
 async def handle_list_tools() -> list[types.Tool]:
+    return all_tools()
+
+
+def all_tools() -> list[types.Tool]:
+    tools = core_tools()
+    for tool in tools:
+        if tool.name in ("room_create", "room_detect"):
+            tool.inputSchema["properties"]["allow_dialog"] = {"type":"boolean","default":False}
+            tool.description += " 只有显式 allow_dialog=true 才允许用天正搜索房间对话框。已识别房间请用 read_rooms。"
+    return tools + [types.Tool(name=k,description=v.desc,inputSchema=v.schema) for k,v in addons.TOOLS.items()]
+
+
+def core_tools() -> list[types.Tool]:
     return [
         # ── 基础 ──
         types.Tool(name="tarch_status", description="检测天正建筑 T20 V9 是否加载", inputSchema={"type":"object","properties":{}}),
@@ -120,7 +134,12 @@ ROOM_LISP = '(command "TSpArea" (list {x:.1f} {y:.1f}) "{name}")'
 async def handle_call_tool(name: str, arguments: dict[str, Any] | None) -> list[types.TextContent]:
     args = arguments or {}
     try:
-        result = _dispatch(name, args)
+        if name == "preview_natural_language":
+            result = addons.result(addons.TOOLS[name].fn(**args))
+        elif name == "build_plan" and args.get("dry_run"):
+            result = addons.batch(args, {t.name:t.inputSchema for t in all_tools()}, None)
+        else:
+            result = _dispatch(name, args)
         return [types.TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
     except Exception as e:
         return [types.TextContent(type="text", text=json.dumps({"success":False,"error":str(e)}, ensure_ascii=False))]
@@ -250,7 +269,7 @@ def _dispatch(name: str, a: dict) -> dict:
 # ═══════════════════════════════════════════
 
 async def main():
-    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.1.0",
+    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.2.0",
         capabilities=server.get_capabilities(notification_options=NotificationOptions(), experimental_capabilities={}))
     logger.info("Tianzheng T20 V9 MCP Server starting (stdio) ...")
     async with stdio_server() as (read_stream, write_stream):
