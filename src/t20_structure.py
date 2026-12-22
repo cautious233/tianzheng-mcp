@@ -228,6 +228,36 @@ def wall_seeds(d,handles=None):
 
 
 def room(d,a,rows=None):
+    """Some T20 V9 builds only solve outlines for a point in the active viewport."""
+    x,y=number(a["x"]),number(a["y"])
+    if a.get("allow_dialog") is True:
+        return _room_in_view(d,a,rows)
+    # VIEWCTR is in the current UCS. Avoid changing an unsupported 3D view or a layout.
+    dims=d.GetVariable("SCREENSIZE")
+    height=float(d.GetVariable("VIEWSIZE"))
+    if height<=0 or min(dims)<=0:
+        raise RuntimeError("Model view unavailable.")
+    raw=evaluate(d, """((lambda (/ p)
+        (setq p (trans (getvar "VIEWCTR") 1 0))
+        (strcat (rtos (car p) 2 8) "," (rtos (cadr p) 2 8))))""")
+    cx,cy=map(float,raw.split(","))
+    width=height*dims[0]/dims[1]
+    if (abs(x-cx)<.4*width and abs(y-cy)<.4*height and height<=50000):
+        return _room_in_view(d,a,rows)
+    if abs(d.GetVariable("VIEWTWIST"))>1e-6 or math.dist(d.GetVariable("VIEWDIR"),(0,0,1))>1e-6:
+        raise ValueError("For off-screen detection use a WCS top view without twist.")
+    def zoom(u,v,size):
+        if int(d.Application.ActiveDocument.HWND)!=int(d.HWND):
+            raise RuntimeError("Drawing changed during room search.")
+        evaluate(d,f'(progn (command-s "_.ZOOM" "_C" "_non" {pos(u,v)} {size}) "ZOOM")')
+    try:
+        zoom(x,y,20000.0)
+        return _room_in_view(d,a,rows)
+    finally:
+        zoom(cx,cy,height)
+
+
+def _room_in_view(d,a,rows=None):
     p=(number(a["x"]),number(a["y"]));name=a.get("name","房间")
     if not name.strip() or any(k in name for k in "\r\n\0"):raise ValueError("Room name must be a single nonempty line.")
     # Ask T20 for the clicked enclosure, not the nearest annotation or axis-aligned bounding box.
