@@ -23,7 +23,7 @@ def request_form(path):
           out))))"""
 
 
-def call(doc, action, *, _new_opening=False, **params):
+def call(doc, action, *, _new_opening=False, _new_axes=False, **params):
     import win32process
     pid = win32process.GetWindowThreadProcessId(int(doc.Application.HWND))[1]
     target = str(doc.FullName or doc.Name)
@@ -37,7 +37,8 @@ def call(doc, action, *, _new_opening=False, **params):
     if not preview and action not in {"status", "read_section", "axis_links", "parking_links", "audit_links",
                                       "find_text", "list_plot_media", "list_door_styles", "opening_info"}:
         undo = doc.GetVariable("UNDOCTL")
-        own_group = _new_opening and action == "edit_opening_symbols"
+        own_group = ((_new_opening and action == "edit_opening_symbols") or
+                     (_new_axes and action in {"axis_create", "number_axes", "sync_axes"}))
         if doc.ReadOnly or doc.GetVariable("TILEMODE") != 1 or (undo & 8 and not own_group) or not undo & 1:
             raise RuntimeError("A writable model and an independent undo group are required.")
     with tempfile.TemporaryDirectory(prefix="t20-native-") as folder:
@@ -57,6 +58,48 @@ def call(doc, action, *, _new_opening=False, **params):
     return result
 
 
+def _axis_style(doc):
+    names = {style.Name.upper() for style in doc.TextStyles}
+    return next((name for name in ("_TCH_AXIS", "_TCH_DIM") if name in names), None)
+
+
+def _numbered(doc, action, **params):
+    """A new DWG can receive its T20 styles only after the first command ends."""
+    if _axis_style(doc):
+        return call(doc, action, **params)
+    undo = doc.GetVariable("UNDOCTL")
+    if doc.ReadOnly or doc.GetVariable("TILEMODE") != 1 or undo & 8 or not undo & 1:
+        raise RuntimeError("A writable model and an independent undo group are required.")
+    doc.StartUndoMark()
+    try:
+        result = call(doc, action, _new_axes=True, **params)
+        try:
+            style = _axis_style(doc)
+            if not style:
+                raise RuntimeError("T20 has not registered a drawing text style yet.")
+            # A later numbering pass must inherit the opposite end. Do not
+            # reformat any previously existing bubble on the same axis.
+            fresh = {item["bubble"] for item in result["labels"]}
+            axes = call(doc, "axis_links", handles=result["axis_handles"])["axes"]
+            if not fresh or not fresh.issubset(label["bubble"] for a in axes for label in a["labels"]):
+                raise RuntimeError("Missing newly bound axis label.")
+            single = [a["axis"] for a in axes if len(a["labels"]) == 1 and
+                      a["labels"][0]["bubble"] in fresh and a["labels"][0]["text_style"] != style]
+            if single:
+                repaired = call(doc, "sync_axes", _new_axes=True, handles=single, text_style=style)
+                if ([a["axis"] for a in repaired["axes"]] != single or
+                        any(len(a["labels"]) != 1 or a["labels"][0]["text_style"] != style
+                            for a in repaired["axes"])):
+                    raise RuntimeError("First drawing axis style did not round-trip.")
+        except Exception as err:
+            # Axis creation has already committed. Return its real handles to
+            # prevent clients repeating it after a secondary formatting error.
+            result["warning"] = "轴号已创建。请核对文字样式，勿重复建轴。 " + str(err)
+        return result
+    finally:
+        doc.EndUndoMark()
+
+
 def grid(doc, args):
     from t20_plan import row_label, stations
     xs = stations(args.get("origin_x", 0), args["bays"])
@@ -70,7 +113,7 @@ def grid(doc, args):
     specs += [dict(start=[xs[0]-ext, y], end=[xs[-1]+ext, y], label=row_label(i), endpoint=0)
               for i, y in enumerate(ys, 1)]
     scale = min(1500.0, gap / 2) / (4.0 * float(doc.GetVariable("LTSCALE")))
-    result = call(doc, "axis_create", axes=specs, radius=radius, offset=offset, ltscale=scale)
+    result = _numbered(doc, "axis_create", axes=specs, radius=radius, offset=offset, ltscale=scale)
     return dict(result, x_stations=xs, y_stations=ys)
 
 
@@ -125,7 +168,7 @@ def number_axes(doc, handles, side, labels=None, start=1, offset=None, radius=No
             raise ValueError("Only model-space DOTE lines are accepted.")
         lines.append((h, o.StartPoint, o.EndPoint))
     specs = axis_specs(lines, side, offset, labels, start, row_label)
-    return call(doc, "number_axes", axes=specs, radius=radius, offset=offset)
+    return _numbered(doc, "number_axes", axes=specs, radius=radius, offset=offset)
 
 
 def section(doc, args):

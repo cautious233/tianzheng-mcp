@@ -96,7 +96,7 @@ add("number_axes", "按方位给同向 DOTE 直轴线编号，斜轴用 start/en
     None, "handles side", True, handles=array(HANDLE,1,80), axis_template=HANDLE,
     text_template=dict(HANDLE, deprecated=True), side={"enum":["south","north","west","east","start","end"]},
     start={"type":"integer","minimum":1,"maximum":9999}, labels=array(S,1,80), offset=POS, radius=POS)
-add("axis_links", "只读核对指定轴线、两端轴号、圆心和对齐情况。不会修复或新增对象。",
+add("axis_links", "只读核对指定轴线、两端轴号、文字样式、圆心和对齐情况。不会修复或新增对象。",
     None, "drawing handles", drawing=DOC, handles=array(HANDLE))
 add("axis_bind", "绑定已有天正单圆轴号，默认仅预览。分离文字用 text_handle。仅旧版 AXIS_TEXT 圆加居中 TEXT 传 cad_circle=true。apply=true 合并并移除指定独立文字，旧 CAD 圆同时替换成天正轴号。失败回滚。",
     None, "bindings", True,
@@ -107,8 +107,8 @@ add("axis_bind", "绑定已有天正单圆轴号，默认仅预览。分离文�
 TOOLS["axis_bind"].schema["properties"]["bindings"]["items"].update({
     "if":{"required":["cad_circle"],"properties":{"cad_circle":{"const":True}}},
     "then":{"required":["text_handle"]}})
-add("sync_axes", "按指定轴线修复已有联动轴号的位置。适用于未加载插件时改动过的图纸。",
-    None, "handles", True, handles=array(HANDLE))
+add("sync_axes", "立即修复指定轴线已关联的轴号位置。传 text_style 可同时统一两端文字样式，只接受本图已有文字样式。省略时保留各自样式。",
+    None, "handles", True, handles=array(HANDLE), text_style=dict(S,maxLength=255,pattern=r"\S"))
 add("axis_update", "给出新端点修改 DOTE 直轴线，或用 label 同步修改两端已关联的轴号。端点顺序决定轴号归属。",
     None, "handle", True, handle=HANDLE, points=array(PT,2,2), label=S)
 TOOLS["axis_update"].schema["anyOf"] = [{"required":["points"]}, {"required":["label"]}]

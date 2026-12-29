@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import jsonschema
 import addons
+import native_bridge
 import opening_tools
 import server
 from revision import numbering
@@ -71,10 +72,61 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(json.loads(messages[0].text)["dry_run"])
             submit.assert_not_called()
 
+    def test_sync_axes_style_is_optional_and_scoped(self):
+        sync = addons.TOOLS["sync_axes"].schema
+        params = dict(drawing=DOC, handles=["A1", "A2"])
+        jsonschema.validate(params, sync)
+        jsonschema.validate(dict(params, text_style="_TCH_DIM"), sync)
+        for value in [" ", "", "\n", "X" * 256, None, 7]:
+            with self.subTest(value=value), self.assertRaises(jsonschema.ValidationError):
+                jsonschema.validate(dict(params, text_style=value), sync)
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(dict(params, text_style="_TCH_DIM"), addons.TOOLS["axis_links"].schema)
+
     def test_invalid_handles(self):
         for handles in (["0"],["a","0A"],["FFFFFFFFFFFFFFFF"],[]):
             with self.subTest(handles=handles), self.assertRaises(ValueError):
                 numbering("renumber_axes", handles)
+
+
+class LazyAxisStyleTests(unittest.TestCase):
+    def test_fixes_fresh_labels_only_in_the_original_undo_group(self):
+        doc = Mock(ReadOnly=False)
+        doc.GetVariable.side_effect = {"UNDOCTL":53, "TILEMODE":1}.__getitem__
+        created = dict(success=True, axis_handles=["A", "B"],
+                       labels=[{"bubble":"F1"}, {"bubble":"F2"}])
+        reading = {"axes":[
+            {"axis":"A", "labels":[{"bubble":"F1", "text_style":"Standard"}]},
+            {"axis":"B", "labels":[{"bubble":"F2", "text_style":"Custom"},
+                                    {"bubble":"F3", "text_style":"Custom"}]}]}
+        final = {"axes":[{"axis":"A", "labels":[{"bubble":"F1", "text_style":"_TCH_DIM"}]}]}
+        with patch.object(native_bridge, "_axis_style", side_effect=[None, "_TCH_DIM"]), \
+                patch.object(native_bridge, "call", side_effect=[created, reading, final]) as submit:
+            result = native_bridge._numbered(doc, "number_axes")
+        submit.assert_called_with(doc, "sync_axes", _new_axes=True, handles=["A"], text_style="_TCH_DIM")
+        self.assertNotIn("warning", result)
+        doc.StartUndoMark.assert_called_once()
+        doc.EndUndoMark.assert_called_once()
+
+    def test_no_repeat_on_secondary_style_error(self):
+        doc = Mock(ReadOnly=False)
+        doc.GetVariable.side_effect = {"UNDOCTL":53, "TILEMODE":1}.__getitem__
+        with patch.object(native_bridge, "_axis_style", return_value=None), \
+                patch.object(native_bridge, "call", return_value=dict(success=True, axis_handles=["A"])) as submit:
+            result = native_bridge._numbered(doc, "axis_create")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["axis_handles"], ["A"])
+        self.assertIn("warning", result)
+        submit.assert_called_once()
+        doc.EndUndoMark.assert_called_once()
+
+    def test_existing_style_uses_one_transaction_and_no_external_undo_group(self):
+        doc = Mock(TextStyles=[NS(Name="Standard"), NS(Name="_TCH_DIM")])
+        with patch.object(native_bridge, "call") as submit:
+            native_bridge._numbered(doc, "axis_create")
+        submit.assert_called_once_with(doc, "axis_create")
+        doc.StartUndoMark.assert_not_called()
+        doc.EndUndoMark.assert_not_called()
 
 
 class SymbolTests(unittest.TestCase):

@@ -172,6 +172,15 @@ namespace T20Mcp
                 throw new InvalidOperationException("T20 axis geometry mismatch.");
         }
 
+        internal static void ChangeAxisStyle(Entity e, ObjectId style)
+        {
+            P obj = Checked(e, Axis);
+            if (!e.IsWriteEnabled || style.IsNull || GetCount(obj) != 1)
+                throw new InvalidOperationException("Expected a writable single-axis label and a style.");
+            AxisStyle(obj, style.OldIdPtr);
+            e.RecordGraphicsModified(true);
+        }
+
         internal static string ReadLabel(Entity e)
         {
             P obj = Checked(e, Axis);

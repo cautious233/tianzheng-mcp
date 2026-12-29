@@ -132,6 +132,8 @@ namespace T20Mcp
                         bool dote = line.Layer.Equals("DOTE", StringComparison.OrdinalIgnoreCase);
                         if (!dote && !Links.HasEnd(tx,line,0) && !Links.HasEnd(tx,line,1)) continue;
                         Links.Planar(line.StartPoint, line.EndPoint);
+                        string firstStyle = null;
+                        bool mixedStyle = false;
                         for (int side = 0; side < 2; side++)
                         {
                             var label = Links.Partner(tx, line, side);
@@ -141,12 +143,16 @@ namespace T20Mcp
                                 continue;
                             }
                             numbers.Add(Kernel.ReadLabel(label));
+                            string style = AxisTextStyle(label);
+                            if (firstStyle == null) firstStyle = style;
+                            else mixedStyle = !String.Equals(firstStyle, style, StringComparison.OrdinalIgnoreCase);
                             var a = side == 0 ? line.StartPoint : line.EndPoint;
                             var b = side == 0 ? line.EndPoint : line.StartPoint;
                             if (state == "ok" && !Kernel.Matches(label,a,b)) state = "misaligned";
                         }
                         if (state == "ok" && numbers.Count == 0) state = "unlinked";
                         if (state == "ok" && numbers.Distinct().Count() > 1) state = "different_ends";
+                        if (state == "ok" && mixedStyle) state = "different_styles";
                         if (!dote) state = "wrong_layer";
                     }
                     else if (bay != null)

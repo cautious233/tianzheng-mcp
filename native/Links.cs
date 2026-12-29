@@ -112,6 +112,7 @@ namespace T20Mcp
                 bool aligned = Kernel.Matches(e, a, b);
                 ok &= aligned;
                 labels.Add(new { bubble = e.Handle.ToString(), label = Kernel.ReadLabel(e),
+                    text_style = Bridge.AxisTextStyle(e),
                     endpoint = side == 0 ? "start" : "end", center = Bridge.XY(Kernel.Circle(e, 0)), aligned });
             }
             return new { axis = line.Handle.ToString(), start = Bridge.XY(line.StartPoint),

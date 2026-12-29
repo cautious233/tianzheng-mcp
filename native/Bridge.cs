@@ -56,6 +56,7 @@ namespace T20Mcp
         public SheetSpec[] sheets { get; set; }
         public string ticket { get; set; }
         public string plot_style { get; set; }
+        public string text_style { get; set; }
     }
 
     internal sealed partial class Bridge
@@ -159,6 +160,40 @@ namespace T20Mcp
             return db.Textstyle;
         }
 
+        internal static string AxisTextStyle(Entity label)
+        {
+            string name = Data(label.ObjectId).Where(v => v.TypeCode == 7)
+                .Select(v => v.Value as string).FirstOrDefault();
+            if (String.IsNullOrWhiteSpace(name))
+                throw new InvalidOperationException("Cannot read axis text style: " + label.Handle);
+            return name;
+        }
+
+        ObjectId ExistingTextStyle(string name)
+        {
+            Text(name, 255);
+            var table = (TextStyleTable)tx.GetObject(db.TextStyleTableId, OpenMode.ForRead);
+            if (!table.Has(name)) throw new ArgumentException("Missing drawing text style: " + name);
+            var entry = (TextStyleTableRecord)tx.GetObject(table[name], OpenMode.ForRead);
+            if (entry.IsShapeFile || entry.IsDependent)
+                throw new ArgumentException("Expected a local text style: " + name);
+            return entry.ObjectId;
+        }
+
+        void ApplyAxisStyle(Entity label, ObjectId style)
+        {
+            string expected = ((TextStyleTableRecord)tx.GetObject(style, OpenMode.ForRead)).Name;
+            if (String.Equals(AxisTextStyle(label), expected, StringComparison.OrdinalIgnoreCase)) return;
+            var center = Kernel.Circle(label, 0);
+            string number = Kernel.ReadLabel(label);
+            Layer(label.Layer);
+            tx.GetObject(label.ObjectId, OpenMode.ForWrite);
+            Kernel.ChangeAxisStyle(label, style);
+            if (!String.Equals(AxisTextStyle(label), expected, StringComparison.OrdinalIgnoreCase) ||
+                Kernel.ReadLabel(label) != number || Kernel.Circle(label, 0).DistanceTo(center) > Kernel.Tol)
+                throw new InvalidOperationException("Axis style did not round-trip: " + label.Handle);
+        }
+
         Entity Find(string handle, string kind, bool write)
         {
             long n;
@@ -208,7 +243,7 @@ namespace T20Mcp
             var layer = Layer("AXIS");
             var text = Layer("AXIS_TEXT");
             var dote = Layer("DOTE");
-            var style = Style("_TCH_AXIS");
+            var defaults = new List<KeyValuePair<ObjectId, ObjectId>>();
             var types = (LinetypeTable)tx.GetObject(db.LinetypeTableId, OpenMode.ForRead);
             var layerRecord = (LayerTableRecord)tx.GetObject(dote, OpenMode.ForRead);
             bool centerLine = create && layerRecord.LinetypeObjectId == db.ContinuousLinetype && types.Has("CENTERX2");
@@ -259,8 +294,13 @@ namespace T20Mcp
                 {
                     e.SetDatabaseDefaults(db);
                     e.LayerId = layer;
+                    // A new document may acquire _TCH_DIM only when its first T20
+                    // label is initialized. Never cache Standard before this point.
+                    var opposite = Links.Partner(tx, line, 1 - spec.endpoint);
+                    var style = opposite == null ? Style("_TCH_AXIS") : ExistingTextStyle(AxisTextStyle(opposite));
                     Kernel.SetAxis(e, a, b, spec.label, r.radius, r.offset, style, text);
                     Append(e);
+                    if (opposite == null) defaults.Add(new KeyValuePair<ObjectId, ObjectId>(e.ObjectId, style));
                     Links.Connect(tx, line, e, spec.endpoint);
                     var actual = Kernel.Circle(e, 0);
                     if (p.DistanceTo(actual) > Kernel.Tol) throw new InvalidOperationException("Unexpected label offset.");
@@ -269,6 +309,10 @@ namespace T20Mcp
                         label = Kernel.ReadLabel(e), center = XY(actual), endpoint = spec.endpoint == 0 ? "start" : "end" });
                 }
             }
+            var finalStyle = Style("_TCH_AXIS");
+            foreach (var item in defaults)
+                if (item.Value != finalStyle)
+                    ApplyAxisStyle((Entity)tx.GetObject(item.Key, OpenMode.ForRead), finalStyle);
             return new { success = true, linked = true, entity_type = "TCH_AXIS_LABEL",
                 axis_handles = handles, labels };
         }
@@ -321,13 +365,27 @@ namespace T20Mcp
         object Axes(Request r)
         {
             bool edit = r.action == "axis_update";
+            bool restyle = r.action == "sync_axes" && r.text_style != null;
+            var style = restyle ? ExistingTextStyle(r.text_style) : ObjectId.Null;
             string[] handles = edit ? new[] { r.handle } : r.handles;
             if (handles == null || handles.Length < 1 || handles.Length > 256)
                 throw new ArgumentException("Provide 1–256 model-space axis handles.");
             var rows = new List<object>();
             foreach (string handle in handles)
             {
-                var line = Axis(handle, edit);
+                var line = Axis(handle, edit || restyle);
+                if (restyle)
+                {
+                    int count = 0;
+                    for (int side = 0; side < 2; side++)
+                    {
+                        var label = Links.Partner(tx, line, side);
+                        if (label != null) { ApplyAxisStyle(label, style); count++; }
+                        else if (Links.HasEnd(tx, line, side))
+                            throw new InvalidOperationException("Broken axis link: " + handle);
+                    }
+                    if (count == 0) throw new ArgumentException("No linked axis label: " + handle);
+                }
                 if (edit && r.points == null && r.text == null)
                     throw new ArgumentException("Supply new endpoints or a new axis label.");
                 if (edit && r.text != null)
