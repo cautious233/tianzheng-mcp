@@ -2,13 +2,14 @@
 
 通过标准 MCP stdio 控制 Windows 桌面上已打开的天正建筑。可在同一台电脑运行，也可以从 Mac 或 Linux 通过 SSH 调用。图纸留在 Windows 端，无需在 CAD 里点选轴线、输入折点或打开剖切对话框。
 
-**v1.4.0 · 73 个工具**　[安装与升级](#windows-安装与升级) · [改图与出图示例](examples/WORKFLOWS.md) · [真机验收](VALIDATION.md) · [第三方说明](THIRD_PARTY.md)
+**v1.5.0 · 74 个工具**　[逐项功能与参数](TOOLS.md) · [安装与升级](#windows-安装与升级) · [改图与出图示例](examples/WORKFLOWS.md) · [真机验收](VALIDATION.md) · [第三方说明](THIRD_PARTY.md)
 
-这版新增 13 个工具，可在原图上改门型、翻转开门方向、按旧编号核对后批量改号，以及按模型空间窗口合订 PDF。升级时同时更新 Python 端与本地扩展，并重连 MCP。旧脚本要执行 `build_plan` 须明确传 `dry_run=false`。省略这个参数只预检。
+在 MCP 中指定门型，天正会一起更新平面符号和三维模型。矩形柱可以直接按尺寸生成，单柱和柱网均无需种子 DWG。旧图也可以按句柄检查门型、洞口和柱截面。升级时请同时更新 Python 端与本地扩展，重启天正并重连 MCP。执行 `build_plan` 须明确传 `dry_run=false`，省略时只预检。
 
 | 任务 | 现在可以做什么 |
 |---|---|
-| 门窗与门窗表 | 直墙开洞、调整尺寸和窗台高。原位修改编号、字高、显隐。选 7 种天正二维门型，单独换开启侧、左右手或一起镜像。统计分组、同号不同规格、宿主及净距异常。 |
+| 门窗与门窗表 | 直墙开洞、调整尺寸和窗台高。7 种二维门型联动 11 个三维模型，可单独换开启侧、左右手或一起镜像。改编号、字高和显隐，查平面与三维不符、同号不同规格、宿主及净距异常。 |
+| 原生矩形柱 | 单根或整网创建、按柱心旋转截面、检查重复柱心。`column_info` 批量读回柱心、宽深、高度、四角和填充层。 |
 | 改图与校核 | 筛选顶层中英文文字，核对原文后成批修改天正单行文字。检查轴号、车位编号的双向关联和位置，保留句柄重排编号。 |
 | 批处理与出图 | 在同一次请求中把前一步的轴线或车位直接交给编号工具。按多个 WCS 窗口输出一份可混用图幅和比例的 PDF。 |
 | 轴线与轴号 | 建正交轴网，给已有直轴线或斜轴编号。移动、拉伸和转向时轴号跟随，支持两端同步改号及旧图迁移。 |
@@ -18,11 +19,41 @@
 
 以上绘图能力使用随仓库提供的 Windows 进程内扩展。适配范围为 AutoCAD 2024 x64 和下文列出的 T20 V9 内核。日常绘图走 COM、AutoLISP 和本地对象接口，无需模拟键鼠、图像识别或额外网络端口。
 
+## 三扇门和十根柱
+
+下图为同一张测试图在天正里的平面和正视图。从左到右是单扇门、双扇门和居中卷帘门。三樘门分别使用 1000 × 2150、1500 × 2250 和 3000 × 2850 mm 的洞口。可用 [6 步示例](examples/linked-doors-columns.json) 在空白 DWG 中复现。图中只截取门所在的局部，柱网在左侧。
+
+![同一面墙上单扇、双扇 60 度和卷帘门的平面图](examples/doors-plan.png)
+![同一面墙的天正三维正视图，分别为单扇、双扇和卷帘门](examples/doors-front.png)
+
+### 改门型时同步三维
+
+1. `list_door_styles` 返回本机二维、三维门库校验结果和图内已有的定义。`door_insert` 或 `edit_opening_symbols` 指定 `door_style` 时默认联动，沿用可匹配的模型系列。首次匹配普通平开门用夹板门，卷帘门用闭合卷帘模型。
+2. `door_model` 可选 `panel`、`glass`、`half_glass`、`partition`、`glass_panel`。五个系列各有单扇及双扇模型。`rolling` 仅对应 `rolling_center`。全开、60°、半开描述二维开启线，三维模型保留库中的闭合姿态。镜像由天正门对象本身处理。
+3. 旧图先查 `opening_schedule`。给需要修复的门传 `door_model="auto"` 可以只校正三维，传 `"keep"` 则显式保留三维、只改平面。只改编号或字高不触发换型。未识别或被改动的三维定义会阻止自动替换。系统不会批量重定义共享模型。
+4. 更新操作只作用于本次 MCP 请求选中的门。天正界面里自行修改的旧门可再次查表、预览和同步。门窗表中的 `fitted_size_mm` 是天正模型的适配宽、厚、高，宽和高校验洞口尺寸。墙厚与门扇厚度分别计算。
+
+在同一图中先预览一樘旧门的三维修复。路径、门句柄和旧符号要按 `opening_schedule` 的实际返回替换，确认后添加 `"apply": true`。
+
+```json
+{"name":"edit_opening_symbols","arguments":{"drawing":"C:\\CAD\\T20-sample.dwg","openings":[{"handle":"3DF","expected_symbol":"$DorLib2D$00000002","expected_model_symbol":"$TCHSYS$DOOR3D","door_model":"auto"}]}}
+```
+
+### 按尺寸直接生成矩形柱
+
+`column_create` 按 `cx`、`cy` 放一根柱。`column_create_grid` 按 `origin_x`、`origin_y`、`bays`、`depths` 展开柱网，包含首末轴。`width`、`depth`、`height` 默认为 600、600、3000 mm。`rotation_deg` 指各柱绕自身中心的逆时针转角，允许 −360° 到 360°。柱网交点不随截面转动。柱心位于 WCS 的 Z=0，每次最多创建 256 根。重复柱心或回读失败会拒绝整批。检查针对柱心重合，不代替构件碰撞检查。
+
+下面的请求会直接创建一根 540 × 830 mm、旋转 27° 的原生矩形柱。传回的 `handles` 可以交给只读的 `column_info`。复核时转角按 0° 到 360° 之间的等价角返回。
+
+```json
+{"name":"column_create","arguments":{"drawing":"C:\\CAD\\T20-sample.dwg","cx":-3200,"cy":-4800,"width":540,"depth":830,"height":3610,"rotation_deg":27}}
+```
+
 ## 先试一张空白图
 
 在天正里保存一个空白 DWG，切到模型空间，调用 `tarch_status`。将 `sessions` 里目标图的 `full_name` 填入 `drawing`。再用 `native_status` 核实版本、进程号和 `rot`。所有示例的路径及句柄均需替换为本图实际值。
 
-1. 运行 `list_door_styles`，确认 `library_verified=true`。将 [18 步平面和车位](examples/linked-plan.json) 作为 `build_plan` 参数预检，确认坐标后改为 `dry_run=false` 执行一次。
+1. 运行 `list_door_styles`，确认 `library_verified=true` 且 `model_library_verified=true`。将 [18 步平面和车位](examples/linked-plan.json) 作为 `build_plan` 参数预检，确认坐标后改为 `dry_run=false` 执行一次。本例与上面的 6 步示例使用不同的空白图。
 2. 在同一张图中按上述方式执行 [门型对照](examples/door-types.json)。运行 `opening_schedule` 核对 17 个洞口，运行 `audit_links` 核对 6 条轴线和 7 个车位。只核对平面部分时给门窗表加 `window=[[-5880,-5210],[17880,11590]]`。
 3. 先用 `list_plot_media` 确认本机纸张。把 [三页合订参数](examples/plot-sheets.json) 交给 `export_sheets`，替换路径并预检，核对无误再传 `apply=true`。第一张 A2 比例 1∶40，后两张 A3 比例 1∶50。
 
@@ -164,12 +195,14 @@ py -3.12 -m venv .venv
 
 ## 工具目录
 
+按下表查工具名。需要了解哪些调用会直接写图、哪些先预览，以及各自的必填和可选参数，请查 [74 项功能清单](TOOLS.md)。
+
 | 类别 | 工具 |
 |---|---|
 | 连接和通用操作 | `tarch_status` · `native_status` · `zoom_extents` · `eval_lisp` |
 | 查图和校核 | `list_entities` · `entity_type_histogram` · `list_tianzheng_entities` · `inspect_entity` · `list_block_entities` · `measure_entity` · `audit_drawing` · `audit_links` |
 | 轴网和轴号 | `axis_create` · `create_custom_axis_grid` · `number_axes` · `axis_bind` · `axis_update` · `axis_links` · `sync_axes` · `renumber_axes` |
-| 墙柱及门窗 | `wall_create` · `wall_create_rect` · `get_wall_width` · `set_wall_width` · `column_create` · `column_create_grid` · `door_insert` · `window_insert` · `refresh_opening_width` |
+| 墙柱及门窗 | `wall_create` · `wall_create_rect` · `get_wall_width` · `set_wall_width` · `column_create` · `column_create_grid` · `column_info` · `door_insert` · `window_insert` · `refresh_opening_width` |
 | 门窗表和原位修改 | `opening_schedule` · `opening_update` · `list_door_styles` · `edit_opening_symbols` |
 | 房间 | `room_detect` · `room_create` · `read_rooms` |
 | 梁板和交通构件 | `beam_create` · `slab_create` · `stair_create` · `stair_display` · `step_create` · `ramp_create` · `balcony_create` |
@@ -183,7 +216,7 @@ py -3.12 -m venv .venv
 
 - **图纸与事务**　坐标为 WCS，模型尺寸、标高及高程用毫米。纸面字高另行标明。写入前切换到可写的模型空间。多个实例时使用带 `drawing` 的接口，目标必须唯一且正在该实例中激活。`build_plan` 每批最多 80 步，先校验再顺序执行，遇错停止并保留前面已完成的步骤。单次 `number_axes`、`axis_bind` 及原生折剖编辑各自使用数据库事务。超时先查图再重试。
 - **房间**　`room_detect` 默认用 Z=0 正交直墙找闭合区，以天正 `TSpOutline` 和 `TSpArea` 确认轮廓并创建缺失房间。可选 `wall_handles` 限制找点范围。斜墙、弧墙或断开墙轴时，改传最多 32 个 `points` 室内点，避开墙、柱及内岛。两组参数互斥。定位时可能临时缩放无扭转的平面视图，结束后恢复中心及高度。仅查看用 `read_rooms`。旧版搜索对话框仅在 `room_detect` 或 `room_create` 显式传 `allow_dialog=true` 时启用。
-- **文字与构件**　`native_text` 默认直接创建天正单行文字，纸面字高 3.5 mm。传 `template_handle` 可复制本图文字。旧 `text_create` 保持生成 CAD TEXT。矩形柱仍使用仓库内的 `src/rect_column_t20.dwg` 作为原生种子。水平等截面梁默认直接建模，`use_template=true` 才使用 `src/beam_1000_t20.dwg`。楼板支持无自交单轮廓，不含洞。`stair_create` 支持直跑、双跑折返及 U 形三跑，`stair_display` 可改三跑整梯的楼层表达、两侧扶手和上下箭头。台阶、坡道、阳台沿用天正当前参数。
+- **文字与构件**　`native_text` 默认直接创建天正单行文字，纸面字高 3.5 mm。传 `template_handle` 可复制本图文字。旧 `text_create` 保持生成 CAD TEXT。矩形柱由扩展直接创建，`rotation_deg` 按 WCS 逆时针旋转截面，柱网交点保持原位。水平等截面梁默认直接建模，`use_template=true` 才使用 `src/beam_1000_t20.dwg`。楼板支持无自交单轮廓，不含洞。`stair_create` 支持直跑、双跑折返及 U 形三跑，`stair_display` 可改三跑整梯的楼层表达、两侧扶手和上下箭头。台阶、坡道、阳台沿用天正当前参数。
 - **门窗**　按直墙轴线上的洞口中心点插入，回读墙和门窗的双向关联、位置、宽高和窗台高。`plan_symbol` 返回实际平面样式，`plan_extents_xy` 为 WCS 包围框跨度。跨度接近零时给出提醒。斜放、带标注的符号仍应直接看图。模板复制后的宽度回读无法证明已正确开洞，可用 `audit_drawing` 复核。
 - **车位**　`create_parking_spaces` 返回闭合 PKNG 多段线句柄。按希望编号的顺序传给 `number_parking_spaces`，可给 `prefix`、`start`、`digits`、`height`。生成随矩形车位居中的天正文字。`parking_links` 可核对位置。仅支持 Z=0、无圆弧的闭合矩形，不检查规划与消防指标。
 - **改图**　新版批量改号、文字、剖切、门窗编辑及车位同步均默认预览。核对句柄、旧值及范围后传 `apply=true`。预览同意后若图面有变动，请重新预览。新编辑工具单独调用，不能塞进 `build_plan` 绕过确认。
@@ -193,7 +226,10 @@ py -3.12 -m venv .venv
 ```powershell
 $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+.\.venv\Scripts\python.exe -X utf8 scripts\catalog.py --check
 ```
+
+维护工具时同步修改本页的工具目录和 `scripts/catalog.py` 中的中文名称。运行 `python scripts/catalog.py` 可从 MCP 服务的实际定义更新 `TOOLS.md`，加 `--json` 输出包含嵌套参数的完整清单。
 
 ## 来源与许可
 

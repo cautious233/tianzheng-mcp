@@ -2,6 +2,46 @@
 import math
 
 
+def number(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("Expected a finite number.")
+    return float(value)
+
+
+def stations(origin, spans):
+    out = [number(origin)]
+    if not spans:
+        raise ValueError("Supply at least one spacing in each direction.")
+    for v in map(number, spans):
+        if v <= 0:
+            raise ValueError("Grid spacings must be positive.")
+        out.append(number(out[-1] + v))
+    return out
+
+
+def column_request(name, args):
+    """Expand column centers identically in offline preflight and on Windows."""
+    dims = {k: number(args.get(k, default)) for k, default in
+            (("width", 600), ("depth", 600), ("height", 3000))}
+    rotation = number(args.get("rotation_deg", 0))
+    if not all(1 <= v <= 1e7 for v in dims.values()) or abs(rotation) > 360:
+        raise ValueError("Column dimensions must be 1–10000000 mm and rotation within ±360°.")
+    if name == "column_create":
+        xs, ys = [number(args["cx"])], [number(args["cy"])]
+    elif name == "column_create_grid":
+        if (len(args["bays"]) + 1) * (len(args["depths"]) + 1) > 256:
+            raise ValueError("Split the grid into batches of at most 256 centers.")
+        xs = stations(args.get("origin_x", 0), args["bays"])
+        ys = stations(args.get("origin_y", 0), args["depths"])
+    else:
+        raise ValueError("Unknown column tool.")
+    if any(abs(v) >= 1e12 for v in xs + ys):
+        raise ValueError("Expected WCS coordinates smaller than 1e12 mm in magnitude.")
+    if any(b - a <= 0.001 for seq in (xs, ys) for a, b in zip(seq, seq[1:])):
+        raise ValueError("Duplicate column centers.")
+    return dict(points=[[x, y] for x in xs for y in ys], rotation_deg=rotation, **dims)
+
+
 def room_seeds(walls):
     """Find bounded components between orthogonal wall axes. T20 measures real faces."""
     walls = [tuple(round(x, 5) for x in w) for w in walls]

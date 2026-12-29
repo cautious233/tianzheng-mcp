@@ -20,14 +20,16 @@ namespace T20Mcp
         public bool? mark_visible { get; set; }
         public double? mark_height { get; set; }
         public string door_style { get; set; }
+        public string door_model { get; set; }
         public string mirror { get; set; }
         public string expected_mark { get; set; }
         public string expected_symbol { get; set; }
+        public string expected_model_symbol { get; set; }
         public int? expected_flags { get; set; }
         public double? expected_angle_deg { get; set; }
     }
 
-    internal static class DoorLibrary
+    internal static partial class DoorLibrary
     {
         internal const string Prefix = "$DorLib2D$";
         // Directory and names are fixed. No paths, DLLs or raw library entries from a client.
@@ -89,12 +91,17 @@ namespace T20Mcp
 
         internal static string PathIfKnown()
         {
+            return VerifiedPath("DorLib2D.DWB", Known);
+        }
+
+        static string VerifiedPath(string file, string digest)
+        {
             Kernel.RequireHost();
-            var path = Path.Combine(Kernel.InstallRoot, "Dwb", "DorLib2D.DWB");
+            var path = Path.Combine(Kernel.InstallRoot, "Dwb", file);
             if (!File.Exists(path) || path.Length > 240) return null;
             using (var f = File.OpenRead(path))
             using (var sha = SHA256.Create())
-                return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "") == Known ? path : null;
+                return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "") == digest ? path : null;
         }
 
         internal static string Style(string symbol)
@@ -187,14 +194,16 @@ namespace T20Mcp
 
             internal object Info()
             {
+                var m = kind == 0 ? DoorLibrary.Identify(model) : null;
                 return new { mark, mark_visible = visible, mark_height = textHeight,
                     plan_symbol = symbol, door_style = kind == 0 ? DoorLibrary.Style(symbol) : null,
+                    model_symbol = model, door_model = m == null ? null : m.family,
                     flags, angle_deg = Degrees(angle) };
             }
 
             internal bool SameHost(OpeningState after)
             {
-                return after.kind == kind && after.model == model &&
+                return after.kind == kind &&
                     after.center.DistanceTo(center) <= Kernel.Tol &&
                     Math.Abs(width - after.width) <= Kernel.Tol && Math.Abs(height - after.height) <= Kernel.Tol &&
                     after.links.OrderBy(v => v.Handle.Value).SequenceEqual(links.OrderBy(v => v.Handle.Value));
@@ -223,7 +232,12 @@ namespace T20Mcp
         {
             var table = (BlockTable)tx.GetObject(db.BlockTableId, OpenMode.ForRead);
             return new { success = true, library_verified = DoorLibrary.PathIfKnown() != null,
+                model_library_verified = DoorLibrary.ModelPath() != null,
+                models = DoorLibrary.Models.Where(m => m.number != null).Select(m => new {
+                    door_model = m.family, m.leaves, model_symbol = m.symbol, in_drawing = table.Has(m.symbol),
+                    definition_matches = VerifiedModel(m) }).ToArray(),
                 styles = DoorLibrary.Symbols.Select(s => new { door_style = s.Key, plan_symbol = DoorLibrary.Prefix + s.Value,
+                    leaves = DoorLibrary.Leaves(s.Key), default_model_symbol = DoorLibrary.Choose(s.Key, "auto", null).symbol,
                     in_drawing = table.Has(DoorLibrary.Prefix + s.Value),
                     definition_matches = VerifiedDoor(DoorLibrary.Prefix + s.Value) }).ToArray() };
         }
@@ -240,7 +254,7 @@ namespace T20Mcp
                 {
                     var s = new OpeningState(e);
                     results.Add(new { handle = e.Handle.ToString(), properties = s.Info(), kind = s.kind,
-                        definition_matches = VerifiedDoor(s.symbol),
+                        definition_matches = VerifiedDoor(s.symbol), model_check = ReadModel(e, s),
                         width = s.width, height = s.height, point = XY(s.center) });
                 }
                 catch (System.Exception)
@@ -279,12 +293,7 @@ namespace T20Mcp
             if (!table.Has(target)) throw new InvalidOperationException("Missing T20 door definition.");
             if (VerifiedDoor(target) != true)
                 throw new InvalidOperationException("T20 door definition differs from the verified library.");
-            using (var map = new IdMapping())
-            {
-                map.DestinationDatabase = db;
-                map.Add(new IdPair(table[old], table[target], true, false, true));
-                e.SwapReferences(map);
-            }
+            SwapOne(e, table[old], table[target]);
         }
 
         static void ReflectDoor(Entity e, OpeningState s, bool across)
@@ -301,20 +310,25 @@ namespace T20Mcp
             var seen = new HashSet<ObjectId>();
             var rows = new List<object>();
             string library = r.openings.Any(x => x != null && x.door_style != null) ? DoorLibrary.PathIfKnown() : null;
+            string models = r.openings.Any(x => x != null && x.door_model != "keep" &&
+                (x.door_style != null || x.door_model != null)) ? DoorLibrary.ModelPath() : null;
             var table = (BlockTable)tx.GetObject(db.BlockTableId, OpenMode.ForRead);
             foreach (var edit in r.openings)
             {
-                if (edit == null || (edit.door_style == null && edit.mirror == null && edit.mark == null &&
+                if (edit == null || (edit.door_style == null && (edit.door_model == null || edit.door_model == "keep") &&
+                                     edit.mirror == null && edit.mark == null &&
                                      edit.mark_height == null && edit.mark_visible == null))
                     throw new ArgumentException("Specify an opening edit.");
                 var e = Find(edit.handle, "TDbOpening", false);
                 if (!seen.Add(e.ObjectId)) throw new ArgumentException("Duplicate opening handle.");
                 var s = new OpeningState(e);
                 var wall = CheckWall(e, s);
-                if ((s.kind != 0 && s.kind != 1) || (s.kind != 0 && (edit.door_style != null || edit.mirror != null)))
+                if ((s.kind != 0 && s.kind != 1) || (s.kind != 0 &&
+                    (edit.door_style != null || edit.door_model != null || edit.mirror != null)))
                     throw new ArgumentException("Door style and reflection apply only to ordinary doors.");
                 if ((edit.expected_mark != null && edit.expected_mark != s.mark) ||
                     (edit.expected_symbol != null && edit.expected_symbol != s.symbol) ||
+                    (edit.expected_model_symbol != null && edit.expected_model_symbol != s.model) ||
                     (edit.expected_flags.HasValue && edit.expected_flags.Value != s.flags) ||
                     (edit.expected_angle_deg.HasValue && !SameAngle(edit.expected_angle_deg.Value, Degrees(s.angle))))
                     throw new InvalidOperationException("Opening changed since selection: " + edit.handle);
@@ -330,6 +344,21 @@ namespace T20Mcp
                 if (change && (!s.symbol.StartsWith(DoorLibrary.Prefix, StringComparison.OrdinalIgnoreCase) ||
                                !table.Has(s.symbol) || library == null))
                     throw new InvalidOperationException("Expected a verified door library and an existing 2D library reference.");
+                bool sync = edit.door_model != "keep" && (edit.door_style != null || edit.door_model != null);
+                var model = s.kind == 0 ? DoorLibrary.Identify(s.model) : null;
+                string modelName = s.model;
+                if (sync)
+                {
+                    if (VerifiedModel(model) != true)
+                        throw new InvalidOperationException("Custom or unverified 3D source. Preserve with door_model=keep.");
+                    if (!change && VerifiedDoor(symbol) != true)
+                        throw new InvalidOperationException("Cannot infer 3D from an unverified 2D definition.");
+                    model = DoorLibrary.Choose(DoorLibrary.Style(symbol), edit.door_model, model);
+                    modelName = model.symbol;
+                    if (models == null || VerifiedModel(model) == false)
+                        throw new InvalidOperationException("Missing or unverified 3D library or modified target definition.");
+                }
+                bool changeModel = !String.Equals(s.model, modelName, StringComparison.OrdinalIgnoreCase);
                 if (edit.mirror != null && edit.mirror != "wall" && edit.mirror != "normal" && edit.mirror != "both")
                     throw new ArgumentException("Expected wall, normal or both.");
                 bool along = edit.mirror == "wall" || edit.mirror == "both";
@@ -337,10 +366,13 @@ namespace T20Mcp
                 double deg = Degrees(s.angle + (across ? Math.PI : 0));
                 int flags = (along != across) ? s.flags ^ 3 : s.flags;
                 bool reuse = change && table.Has(symbol);
+                bool reuseModel = changeModel && table.Has(modelName);
+                ModelState modelCheck = null;
                 if (r.apply)
                 {
                     tx.GetObject(e.ObjectId, OpenMode.ForWrite);
                     if (change) LinkDoor(e, s.symbol, symbol, edit.door_style, library);
+                    if (changeModel) LinkModel(e, s.model, model, models);
                     if (along) ReflectDoor(e, s, false);
                     if (across) ReflectDoor(e, s, true);
                     if (edit.mark != null) PutMark(e, "Label", mark);
@@ -351,13 +383,22 @@ namespace T20Mcp
                     if (!s.SameHost(after) || CheckWall(e, after) != wall || after.mark != mark ||
                         after.visible != visible || Math.Abs(after.textHeight - size) > Kernel.Tol ||
                         !String.Equals(after.symbol, symbol, StringComparison.OrdinalIgnoreCase) ||
+                        !String.Equals(after.model, modelName, StringComparison.OrdinalIgnoreCase) ||
                         after.flags != flags || !SameAngle(Degrees(after.angle), deg))
                         throw new InvalidOperationException("Opening failed readback: " + edit.handle);
+                    if (sync)
+                    {
+                        modelCheck = ReadModel(e, after);
+                        if (modelCheck.model_matches_plan != true || modelCheck.model_fits_opening != true)
+                            throw new InvalidOperationException("Door model failed plan or fitted-size check: " + edit.handle);
+                    }
                 }
                 rows.Add(new { handle = e.Handle.ToString(), wall_handle = wall.Handle.ToString(), before = s.Info(),
                     after = new { mark, mark_visible = visible, mark_height = size, plan_symbol = symbol,
+                        model_symbol = modelName, door_model = model == null ? null : model.family,
                         door_style = s.kind == 0 ? DoorLibrary.Style(symbol) : null, angle_deg = deg, flags },
-                    reused_drawing_definition = reuse });
+                    reused_drawing_definition = reuse, reused_model_definition = reuseModel,
+                    sync_model = sync, model_changed = changeModel, model_check = modelCheck });
             }
             return new { success = true, applied = r.apply, count = rows.Count, rows };
         }

@@ -1,0 +1,13 @@
+{
+  "drawing": "C:\\CAD\\T20-sample.dwg",
+  "dry_run": true,
+  "compact": true,
+  "steps": [
+    {"tool":"column_create","args":{"cx":-3200,"cy":-4800,"width":540,"depth":830,"height":3610,"rotation_deg":27}},
+    {"tool":"column_create_grid","args":{"origin_x":0,"origin_y":0,"bays":[6300,5100],"depths":[4500,5300],"width":420,"depth":610,"height":3500}},
+    {"tool":"wall_create","args":{"points":[[16000,0],[28500,0]],"thickness":200,"height":3610}},
+    {"tool":"door_insert","args":{"wall_x":18000,"wall_y":0,"width":1000,"height":2150,"door_style":"single","mark":"M1021","mark_visible":true}},
+    {"tool":"door_insert","args":{"wall_x":21200,"wall_y":0,"width":1500,"height":2250,"door_style":"double_60","mark":"M1522","mark_visible":true,"mirror":"wall"}},
+    {"tool":"door_insert","args":{"wall_x":25500,"wall_y":0,"width":3000,"height":2850,"door_style":"rolling_center","mark":"JM3028","mark_visible":true}}
+  ]
+}

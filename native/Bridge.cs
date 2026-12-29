@@ -38,6 +38,7 @@ namespace T20Mcp
         public double offset { get; set; }
         public double width { get; set; }
         public double depth { get; set; }
+        public double rotation_deg { get; set; }
         public double top { get; set; }
         public string[] labels { get; set; }
         public double ltscale { get; set; }
@@ -80,8 +81,8 @@ namespace T20Mcp
             var db = doc.Database;
             bool read = r.action == "axis_links" || r.action == "read_section" || r.action == "parking_links"
                 || r.action == "audit_links" || r.action == "find_text"
-                || r.action == "opening_info" || r.action == "list_door_styles"
-                || (!r.apply && r.action == "edit_opening_symbols")
+                || r.action == "opening_info" || r.action == "list_door_styles" || r.action == "column_info"
+                || (!r.apply && r.action == "edit_opening_symbols_v2")
                 || (!r.apply && (r.action == "axis_bind" || r.action == "renumber_axes" ||
                     r.action == "renumber_parking_spaces" || r.action == "edit_native_text" ||
                     r.action == "edit_section" || r.action == "sync_parking"));
@@ -98,8 +99,11 @@ namespace T20Mcp
                     case "edit_native_text": result = op.EditText(r); break;
                     case "audit_links": result = op.AuditLinks(r); break;
                     case "opening_info": result = op.OpeningInfo(r); break;
+                    case "column_create":
+                    case "column_create_grid": result = op.Columns(r); break;
+                    case "column_info": result = op.ColumnInfo(r); break;
                     case "list_door_styles": result = op.DoorStyles(); break;
-                    case "edit_opening_symbols": result = op.EditOpenings(r); break;
+                    case "edit_opening_symbols_v2": result = op.EditOpenings(r); break;
                     case "renumber_axes":
                     case "sync_parking":
                     case "renumber_parking_spaces": result = op.Renumber(r); break;

@@ -130,7 +130,7 @@ def run_in_desktop(name, args):
             sessions.append(dict(pid=pid, kernel=kernel, acad_version=app.Version,
                                  drawing=doc.Name if doc else None, full_name=doc.FullName if doc else None))
         missing = sorted(_window_pids() - found.keys())
-        detail = {"version":"1.4.0", "gui_fallback":False, "sessions":sessions,
+        detail = {"version":"1.5.0", "gui_fallback":False, "sessions":sessions,
                   "unregistered_pids":missing, "tarch_loaded":bool(found)}
         if len(sessions)==1:
             detail.update(sessions[0])

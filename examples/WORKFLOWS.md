@@ -10,9 +10,9 @@
 {"name":"opening_schedule","arguments":{"drawing":"C:\\CAD\\T20-sample.dwg","window":[[-5880,-5210],[17880,11590]],"limit":20}}
 ```
 
-[平面示例](linked-plan.json) 有 2 樘门和 3 樘窗，洞口矩形面积合计 13.80 m²。`groups` 按类别、编号、平面符号、宽、高、窗台高分组。`nominal_area_m2` 只合计可量取的洞宽乘洞高，未扣窗框或墙内构造。`unmeasured` 或 `unlocated` 非零时检查漏项。`summary_only=true` 省略明细。`skip`、`limit` 只影响明细，下一页用 `next_skip`。
+[平面示例](linked-plan.json) 有 2 樘门和 3 樘窗，洞口矩形面积合计 13.80 m²。`groups` 按类别、编号、平面符号、三维引用、宽、高、窗台高分组。`nominal_area_m2` 只合计可量取的洞宽乘洞高，未扣窗框或墙内构造。`unmeasured` 或 `unlocated` 非零时检查漏项。`summary_only=true` 省略明细。`skip`、`limit` 只影响明细，下一页用 `next_skip`。
 
-- `conflicting_mark` 表示筛选结果中同一非空编号对应不同类别、平面符号、宽或高。仅窗台高不同会分组，允许沿用编号。跨楼层查重时要把相关楼层一起纳入。
+- `conflicting_mark` 表示筛选结果中同一非空编号对应不同类别、平面符号、三维引用、宽或高。仅窗台高不同会分组，允许沿用编号。跨楼层查重时要把相关楼层一起纳入。
 - 同墙相邻洞口检查包含筛选范围外的邻居。遇到墙端越界、超过墙顶或墙体引用异常时，先定位原洞口和宿主。
 - `definition_matches=false` 表示同名二维门定义与已验证的图形不符。`modified_symbol` 会出现在明细里。`null` 表示没有适用的比对结果。请勿仅凭符号名称判断实际图形。
 
@@ -22,13 +22,15 @@
 {"name":"opening_update","arguments":{"drawing":"C:\\CAD\\T20-sample.dwg","handle":"3F8","expected":{"width":1800,"height":1500,"sill":900},"width":2000,"height":1600,"sill":800}}
 ```
 
-## 换二维门型、翻转开启侧
+## 联动门型、翻转开启侧
 
 ```json
 {"name":"list_door_styles","arguments":{"drawing":"C:\\CAD\\T20-sample.dwg"}}
 ```
 
-查看 `library_verified` 和每个门型的 `in_drawing`、`definition_matches`。安装的 `Dwb\DorLib2D.DWB` 须通过校验才能引入或切换库门型。已被改动的同名目标定义不覆盖。只交换选定门的二维引用，保留三维样式、尺寸和墙关联。需要三维联动时另验模型。
+查看 `library_verified`、`model_library_verified` 和各项的 `in_drawing`、`definition_matches`。平面和三维分别读取已安装的 `Dwb\DorLib2D.DWB` 和 `Dwb\WDLib3D.DWB`。选定门型时，工具一起更新该门的平面和三维引用，保留句柄、洞口尺寸和墙关联。自定义同名定义不会被覆盖。
+
+`opening_schedule` 的 `model_symbol`、`door_model` 和 `fitted_size_mm` 分别表示实际三维引用、模型系列和适配后的宽厚高。`model_plan_mismatch` 表示平面扇数或卷帘类别不符，`model_size_mismatch` 表示适配宽高不符，`modified_model` 表示已知同名定义有改动，`unverified_model` 表示无法验证模型。`null` 表示未核定。先按句柄复核，再决定是否更新。
 
 | 门型 | 单扇 | 双扇 |
 |---|---|---|
@@ -42,7 +44,15 @@
 {"name":"edit_opening_symbols","arguments":{"drawing":"C:\\CAD\\T20-sample.dwg","openings":[{"handle":"3AF","expected_mark":"M1521","expected_symbol":"$DorLib2D$00000002","expected_flags":0,"expected_angle_deg":0,"door_style":"double_60","mirror":"wall","mark_visible":true,"mark_height":3.5},{"handle":"3F8","expected_mark":"C1815","mark":"C2016"}]}}
 ```
 
-每批 1 至 80 项，任一旧值不匹配即回滚本批。只在上面的窗尺寸变更已经生效后，才把对应窗号改成 C2016。新插入门窗也能直接设置 `mark`、`mark_visible`、`mark_height`。门另支持 `door_style`、`mirror`。省略门型沿用宿主当前设置。参见[完整门型对照示例](door-types.json)。
+每批 1 至 80 项，任一旧值不匹配即回滚本批。可传 `expected_model_symbol` 核对旧三维引用。只在上面的窗尺寸变更已经生效后，才把对应窗号改成 C2016。新插入门窗也能直接设置 `mark`、`mark_visible`、`mark_height`。门另支持 `door_style`、`door_model`、`mirror`。省略两个门型参数沿用宿主当前设置。指定 `door_style` 时默认联动，`door_model="keep"` 只改平面。旧门可单独传 `door_model="auto"` 校正三维。参见[平面门型对照](door-types.json)和[三维联动与矩形柱](linked-doors-columns.json)。
+
+## 核对原生矩形柱
+
+`column_create` 和 `column_create_grid` 均返回 `handles`。在下面传入本图真实句柄，读取截面、柱心、旋转角、四角和填充层。仅适用于矩形柱，批量上限为 256 根。
+
+```json
+{"name":"column_info","arguments":{"drawing":"C:\\CAD\\T20-sample.dwg","handles":["2F4","2F5"]}}
+```
 
 ## 批量改轴号和车位编号
 

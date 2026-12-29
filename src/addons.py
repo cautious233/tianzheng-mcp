@@ -45,6 +45,8 @@ def add(name, desc, fn, required='', write=False, **fields):
 add("preview_natural_language", "仅解析中文天正指令，命令目录不等于已接入能力。不会执行。",
     lambda text: dict(nl_parser.parse(text).to_dict(), executed=False), 'text', text=S)
 add("entity_type_histogram", "按对象类型统计模型空间", tianzheng_query.entity_type_histogram)
+add("column_info", "按句柄批量读取原生矩形柱的柱心、四个角点、宽深、高度、旋转角和填充图层，核验柱截面。",
+    None, "drawing handles", handles=array(HANDLE))
 add("list_tianzheng_entities", "以天正类型或 COM 类名查对象及句柄", tianzheng_query.list_entities,
     'entity_type', entity_type=S, limit=LIMIT)
 add("inspect_entity", "按句柄读取类、图层、包围盒、扩展信息", inspect_deep.inspect_entity,
@@ -181,15 +183,19 @@ DOOR_STYLE = {"enum":["single","double","single_60","double_60","single_half","d
               "description":"天正二维门库，依次为单扇全开、双扇全开、单／双扇60度、单／双扇半开、居中卷帘门。省略保留宿主样式。"}
 MIRROR = {"enum":["wall","normal","both"],"description":"以门心为基点，wall 绕墙方向镜像，normal 绕墙法线镜像，both 两者都做。"}
 MARKS = dict(mark=MARK,mark_visible={"type":"boolean"},mark_height=PAPER)
-OPTIONS = dict(**MARKS, door_style=DOOR_STYLE,mirror=MIRROR)
+DOOR_MODEL = {"enum":["auto","panel","glass","half_glass","partition","glass_panel","rolling","keep"],
+              "description":"指定门型时默认 auto 同步三维，可选夹板、玻璃、半玻璃、隔断、玻璃夹板、卷帘。keep 仅保留原三维。"}
+OPTIONS = dict(**MARKS, door_style=DOOR_STYLE, door_model=DOOR_MODEL, mirror=MIRROR)
 opening_symbol = schema(dict(handle=HANDLE,**OPTIONS,expected_mark=MARK,expected_symbol=dict(S,maxLength=255),
+                             expected_model_symbol=dict(S,maxLength=255),
                              expected_flags={"type":"integer"},expected_angle_deg=N),["handle"])
-opening_symbol["anyOf"] = [{"required":[field]} for field in OPTIONS]
-add("list_door_styles", "列出本机已适配的天正二维门样式、图中是否已有同名定义、已安装门库是否通过校验。",
+opening_symbol["anyOf"] = [{"required":[field]} for field in OPTIONS if field != "door_model"] + [
+    {"required":["door_model"],"properties":{"door_model":{"not":{"const":"keep"}}}}]
+add("list_door_styles", "只读列出 7 种二维门型、11 个三维模型、默认配对以及本机门库和图内定义的核验结果。",
     None, "drawing")
-add("edit_opening_symbols", "原位修改天正门窗编号、显隐及纸面字高。门可改二维门型、绕墙方向或法线镜像。只影响选中对象，保留三维样式。可用 expected_* 核对旧值。默认预览，整批提交或回滚。",
+add("edit_opening_symbols", "原位改天正门窗编号、显隐及纸面字高。改门型默认联动三维，可单独同步旧门、指定模型或镜像。用 expected_* 核对旧值。默认预览，整批提交或回滚。",
     None,"openings",True,openings=array(opening_symbol,1,80),apply=APPLY)
-add("opening_schedule", "只读汇总天正门窗编号、实际二维门型、洞口尺寸和面积，检查同号不同规格、墙端越界、重叠和宿主。可按插入点范围、类别、编号或句柄筛选。汇总不受分页影响。",
+add("opening_schedule", "只读汇总天正门窗编号、二维门型、三维模型、洞口尺寸和面积，检查平面与三维不符、同号不同规格、越界、重叠和宿主。可按范围、类别、编号或句柄筛选。汇总不受分页影响。",
     None, "drawing", handles=array(HANDLE), kind={"enum":["door","window","all"]}, window=array(PT,2,2), mark=MARK,
     summary_only={"type":"boolean"}, **PAGED)
 dimensions = dict(width=POS,height=POS,sill={"type":"number","minimum":0})
@@ -256,7 +262,7 @@ def invoke(name, args, app, doc):
                 raise ValueError("Expected a model-space opening.")
             return result(opening_library.register(obj.Handle, float(obj.Width), data["kind"],
                                                    document=doc.FullName))
-        if name in {"list_plot_media","list_door_styles","edit_opening_symbols"}:
+        if name in {"list_plot_media","list_door_styles","edit_opening_symbols","column_info"}:
             import native_bridge
             return native_bridge.call(doc, name, **data)
         if name == "export_sheets":
@@ -309,6 +315,12 @@ def batch(data, schemas, execute):
             args["drawing"] = data["drawing"]
         spec = dict(schemas[name], additionalProperties=False)
         jsonschema.validate(args, spec)
+        if name in {"column_create", "column_create_grid"}:
+            from plan_geometry import column_request
+            column_request(name, args)
+        if name == "door_insert":
+            from t20_openings import validate_door_model
+            validate_door_model(args)
         if name in {"door_insert", "window_insert"} and "mark" in args:
             from t20_openings import validate_mark
             validate_mark(args["mark"])

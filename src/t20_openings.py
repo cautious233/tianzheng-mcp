@@ -145,10 +145,20 @@ def validate_mark(mark):
         raise ValueError("Expected one opening mark of up to 64 UTF-16 units, or an empty string to clear.")
 
 
+def validate_door_model(args):
+    style, family = args.get("door_style"), args.get("door_model")
+    if family in (None, "auto", "keep") or style is None:
+        return
+    if (style == "rolling_center") != (family == "rolling"):
+        raise ValueError("Incompatible 2D door type and 3D door family.")
+
+
 def insert_opening(name, args, doc):
     if "mark" in args:
         validate_mark(args["mark"])
     door = name == "door_insert"
+    if door:
+        validate_door_model(args)
     x, y = args["wall_x"], args["wall_y"]
     width = args.get("width", 900 if door else 1800)
     height = args.get("height", 2100 if door else 1500)
@@ -203,15 +213,27 @@ def insert_opening(name, args, doc):
                  "T20 rejected the requested kind, position, host or dimensions. New opening removed."))))))
       (entlast) (handent "{wall}") (list {x} {y} (caddr (vlax-curve-getStartPoint (handent "{wall}")))))
     """
-    options = {k:args[k] for k in ("mark","mark_visible","mark_height","door_style","mirror") if k in args}
-    if "door_style" in options:
+    options = {k:args[k] for k in ("mark","mark_visible","mark_height","door_style","door_model","mirror") if k in args}
+    if "door_style" not in options and options.get("door_model") == "keep":
+        options.pop("door_model")
+    if "door_style" in options or "door_model" in options:
         import native_bridge
         styles = native_bridge.call(doc, "list_door_styles")
+        if options.get("door_model") != "keep" and not styles.get("model_library_verified"):
+            raise RuntimeError("Missing T20 3D library or mismatched extension. No opening created.")
+    if "door_style" in options:
         target = next((s for s in styles.get("styles", []) if s["door_style"] == options["door_style"]), None)
         if not styles.get("library_verified") or target is None:
             raise RuntimeError("The requested T20 door library style is unavailable.")
         if target["in_drawing"] and target["definition_matches"] is not True:
             raise RuntimeError("An existing door definition has been customized. No opening created.")
+        family = options.get("door_model", "auto")
+        if family != "keep":
+            model = next((m for m in styles["models"] if
+                          (m["model_symbol"] == target["default_model_symbol"] if family == "auto" else
+                           m["leaves"] == target["leaves"] and m["door_model"] == family)), None)
+            if model is None or (model["in_drawing"] and model["definition_matches"] is not True):
+                raise RuntimeError("Missing or modified 3D door definition. No opening created.")
     doc.StartUndoMark()
     try:
         result = evaluate(doc, create)

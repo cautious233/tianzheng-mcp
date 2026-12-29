@@ -28,6 +28,10 @@ def call(doc, action, *, _new_opening=False, _new_axes=False, **params):
     pid = win32process.GetWindowThreadProcessId(int(doc.Application.HWND))[1]
     target = str(doc.FullName or doc.Name)
     payload = dict(params, action=action, target=target, pid=pid)
+    # A 1.4 extension silently ignores unknown JSON fields. Never let it accept
+    # the plan half of a linked write or report a spurious successful preview.
+    if action == "edit_opening_symbols":
+        payload["action"] = "edit_opening_symbols_v2"
     raw = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     data = base64.b64encode(raw.encode("utf-8")).decode("ascii")
     if len(data) > 262144:
@@ -35,7 +39,7 @@ def call(doc, action, *, _new_opening=False, _new_axes=False, **params):
     from addons import PREVIEWS
     preview = action in PREVIEWS and params.get("apply", False) is False
     if not preview and action not in {"status", "read_section", "axis_links", "parking_links", "audit_links",
-                                      "find_text", "list_plot_media", "list_door_styles", "opening_info"}:
+                                      "find_text", "list_plot_media", "list_door_styles", "opening_info", "column_info"}:
         undo = doc.GetVariable("UNDOCTL")
         own_group = ((_new_opening and action == "edit_opening_symbols") or
                      (_new_axes and action in {"axis_create", "number_axes", "sync_axes"}))
@@ -101,7 +105,8 @@ def _numbered(doc, action, **params):
 
 
 def grid(doc, args):
-    from t20_plan import row_label, stations
+    from plan_geometry import stations
+    from t20_plan import row_label
     xs = stations(args.get("origin_x", 0), args["bays"])
     ys = stations(args.get("origin_y", 0), args["depths"])
     gap = min(b-a for values in (xs, ys) for a, b in zip(values, values[1:]))

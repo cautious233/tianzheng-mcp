@@ -4,16 +4,11 @@ from pathlib import Path
 import re
 
 import pythoncom
-from win32com.client import Dispatch, VARIANT
+from win32com.client import VARIANT
 
 from t20_openings import evaluate, wait_for_idle
 from revision import row_label
-
-
-def number(value):
-    if type(value) not in (int, float) or not math.isfinite(value):
-        raise ValueError("Expected a finite number.")
-    return float(value)
+from plan_geometry import column_request, number
 
 
 def point(x, y, z=0.0):
@@ -24,17 +19,6 @@ def equal(a, b):
     return math.isclose(a, b, rel_tol=0, abs_tol=1e-5)
 
 
-def stations(origin, spans):
-    out = [number(origin)]
-    if not spans:
-        raise ValueError("Supply at least one spacing in each direction.")
-    for v in map(number, spans):
-        if v <= 0:
-            raise ValueError("Grid spacings must be positive.")
-        out.append(number(out[-1] + v))
-    return out
-
-
 def layer(doc, name):
     for item in doc.Layers:
         if item.Name.casefold() == name.casefold():
@@ -42,48 +26,6 @@ def layer(doc, name):
                 raise ValueError(f"Layer {name} is locked, frozen or off.")
             return item.Name
     return doc.Layers.Add(name).Name
-
-
-def columns(doc, centers, args, created):
-    width, depth, height = [number(args.get(k,v)) for k,v in (("width",600),("depth",600),("height",3000))]
-    if min(width, depth, height) <= 0:
-        raise ValueError("Column dimensions must be positive.")
-    raw = evaluate(doc, """((lambda (/ ss i e p out)
-        (setq out "P:" ss (ssget "_X" '((0 . "TCH_COLUMN") (410 . "Model"))))
-        (repeat (if ss (setq i (sslength ss)) 0)
-          (setq e (ssname ss (setq i (1- i))) p (cdr (assoc 11 (entget e))))
-          (if (and p (equal (caddr p) 0.0 0.00001))
-            (setq out (strcat out (rtos (car p) 2 8) "," (rtos (cadr p) 2 8) "|"))))
-        out))""")
-    if not raw.startswith("P:"):
-        raise RuntimeError("Could not check existing columns.")
-    occupied = {tuple(round(float(v),5) for v in pair.split(","))
-                for pair in raw[2:].split("|") if pair}
-    if any((round(x,5),round(y,5)) in occupied for x,y in centers):
-        raise ValueError("An existing column already occupies a requested center.")
-    layer(doc, "COLUMN")
-    # ObjectDBX deep-clones a rectangular column authored by T20 V9, including its native data.
-    db = doc.Application.GetInterfaceObject("ObjectDBX.AxDbDocument.24")
-    db.Open(str(Path(__file__).with_name("rect_column_t20.dwg")))
-    seed = db.ModelSpace.Item(0)
-    if db.ModelSpace.Count != 1 or seed.ObjectName != "TDbColumn":
-        raise RuntimeError("Invalid native column template.")
-    dispatches = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_DISPATCH, (seed,))
-    seed.Width, seed.Deep, seed.Height = width, depth, height
-    for x,y in centers:
-        lo,hi = seed.GetBoundingBox()
-        seed.Move(point((lo[0]+hi[0])/2,(lo[1]+hi[1])/2,0), point(x,y))
-        # Size and locate in ObjectDBX first: an intermediate column in model space can split a wall.
-        objects, _id_pairs = db.CopyObjects(dispatches, doc.ModelSpace)
-        col = Dispatch(objects[0])
-        created.append(col)
-        lo,hi = col.GetBoundingBox()
-        actual = [col.Width,col.Deep,col.Height,lo[0],hi[0],lo[1],hi[1]]
-        target = [width,depth,height,x-width/2,x+width/2,y-depth/2,y+depth/2]
-        if col.ObjectName != "TDbColumn" or not all(equal(a,b) for a,b in zip(actual,target)):
-            raise RuntimeError(f"Column position or size did not match at {(x,y)}.")
-    return {"entity_type":"TCH_COLUMN", "handles":[o.Handle for o in created], "count":len(centers),
-            "width":width,"depth":depth,"height":height}
 
 
 def native_dimension(doc,call):
@@ -138,6 +80,9 @@ def dimension(doc, args, created):
 
 
 def draw(name,args,doc):
+    if name in {"column_create", "column_create_grid"}:
+        from native_bridge import call
+        return call(doc, name, **column_request(name, args))
     if name == "axis_create":
         from native_bridge import grid
         return grid(doc, args)
@@ -150,13 +95,7 @@ def draw(name,args,doc):
     doc.StartUndoMark()
     try:
         wait_for_idle(doc)
-        if name == "column_create_grid":
-            xs = stations(args.get("origin_x",0),args["bays"])
-            ys = stations(args.get("origin_y",0),args["depths"])
-            result = columns(doc,[(x,y) for x in xs for y in ys],args,created)
-        elif name == "column_create":
-            result = columns(doc,[(number(args["cx"]),number(args["cy"]))],args,created)
-        elif name == "dimension_create":
+        if name == "dimension_create":
             result = dimension(doc,args,created)
         else:
             x,y,height = number(args["x"]),number(args["y"]),number(args.get("height",350))

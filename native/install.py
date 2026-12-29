@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,8 @@ import xml.etree.ElementTree as ET
 
 SOURCE = Path(__file__).resolve().parent
 COMPONENTS = ("Bridge.cs", "Binding.cs", "Components.cs", "Kernel.cs", "Links.cs",
-              "Parking.cs", "Plugin.cs", "Revision.cs", "Survey.cs", "Publish.cs", "Openings.cs")
+              "Parking.cs", "Plugin.cs", "Revision.cs", "Survey.cs", "Publish.cs", "Openings.cs",
+              "Columns.cs", "DoorModels.cs")
 REFERENCES = ("acdbmgd.dll", "acmgd.dll", "accoremgd.dll")
 MANIFEST = "PackageContents.xml"
 UPGRADE = "{AB340983-4D71-4F76-8B45-12997BF55FB7}"
@@ -60,7 +62,38 @@ def check_host(acad, t20):
     return compiler
 
 
-def build(stage, compiler, acad):
+def column_types(kernel):
+    """Resolve only the two compiler RTTI descriptors in the verified x64 image.
+
+    The MSVC runtime performs the base-class cast. No object field offsets,
+    executable addresses or arbitrary C++ types are supplied by MCP clients.
+    """
+    image = kernel.read_bytes()
+    if hashlib.sha256(image).hexdigest().upper() != KNOWN:
+        raise ValueError("Unknown T20 image.")
+    pe, = struct.unpack_from("<I", image, 60)
+    machine, count, optional = struct.unpack_from("<HH12xH", image, pe + 4)
+    if image[pe:pe + 4] != b"PE\0\0" or machine != 0x8664:
+        raise ValueError("Expected an x64 T20 kernel.")
+    for i in range(count):
+        section = pe + 24 + optional + 40 * i
+        name, _, addr, size, start = struct.unpack_from("<8sIIII", image, section)
+        if name.rstrip(b"\0") != b".data":
+            continue
+        raw = image[start:start + size]
+        result = []
+        for kind in (b".?AVTDbColumn@@\0", b".?AVTColumnData@@\0"):
+            # TypeDescriptor starts with the vftable and spare pointers.
+            pos = raw.find(kind) - 16
+            if pos < 0 or pos % 8 or raw.count(kind) != 1:
+                raise ValueError("Missing or ambiguous column RTTI.")
+            result.append(addr + pos)
+        return tuple(result)
+    raise ValueError("T20 type descriptors were not found.")
+
+
+def build(stage, compiler, acad, t20=Path(r"C:\Tangent\TArchT20V9")):
+    source, target = column_types(t20 / "sys24x64" / "tch_kernal.arx")
     dll = stage / DLL
     dll.parent.mkdir(parents=True)
     command = [str(compiler), "/nologo", "/utf8output", "/target:library", "/warnaserror+",
@@ -68,7 +101,12 @@ def build(stage, compiler, acad):
                *("/reference:" + str(acad / name) for name in REFERENCES),
                "/reference:System.Web.Extensions.dll", "/reference:System.Core.dll",
                "/out:" + str(dll), *(str(SOURCE / name) for name in COMPONENTS)]
-    subprocess.run(command, check=True)
+    with tempfile.TemporaryDirectory(prefix="T20McpNative.types-") as folder:
+        types = Path(folder) / "ColumnTypes.g.cs"
+        types.write_text("namespace T20Mcp { internal static partial class Kernel {"
+                         f"const int ColumnTypeRva = {source}, ColumnDataRva = {target};"
+                         "} }", encoding="ascii")
+        subprocess.run([*command, str(types)], check=True)
     if not dll.is_file():
         raise RuntimeError("Compiler did not produce a plugin.")
     shutil.copyfile(SOURCE / MANIFEST, stage / MANIFEST)
@@ -107,6 +145,7 @@ def main():
     if not options.uninstall:
         compiler = check_host(options.acad, options.t20)
         if options.check:
+            column_types(options.t20 / "sys24x64" / "tch_kernal.arx")
             print("Compatible T20 V9 and AutoCAD 2024. Source version", version)
             return
     if not ctypes.windll.shell32.IsUserAnAdmin():
@@ -121,7 +160,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="T20McpNative.build-", dir=root) as name:
         stage = Path(name)
-        build(stage, compiler, options.acad)
+        build(stage, compiler, options.acad, options.t20)
         switch(root, bundle, stage)
     print("Installed", version, bundle, digest(bundle / DLL))
     print("Start T20 and call native_status on a saved drawing.")

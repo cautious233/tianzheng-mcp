@@ -83,7 +83,8 @@ def summarize(results):
         keep = {k: v for k, v in row.items() if k in {
             "success", "entity_type", "handle", "handles", "axis_handles", "outlines",
             "wall_handle", "count", "entity_count", "created_count", "delta", "linked",
-            "plan_symbol", "door_style", "mark", "warnings", "warning", "display_warning", "partial", "errors"}}
+            "plan_symbol", "door_style", "model_symbol", "door_model", "mark",
+            "warnings", "warning", "display_warning", "partial", "errors"}}
         if step["tool"] == "create_custom_axis_grid":
             keep["axis_handles"] = [x["handle"] for x in row["axes"] if x.get("ok")]
         if "labels" in row:

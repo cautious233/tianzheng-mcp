@@ -25,8 +25,8 @@ SCAN = ("2|3A7,1,1800,1500,900,5000,0,1,2FF,1,1,5000,10000,3500"
 class ServerTests(unittest.TestCase):
     def test_tool_catalog(self):
         tools = server.all_tools()
-        self.assertEqual(len(tools), 73)
-        self.assertEqual(len({t.name for t in tools}), 73)
+        self.assertEqual(len(tools), 74)
+        self.assertEqual(len({t.name for t in tools}), 74)
         for t in tools:
             with self.subTest(name=t.name):
                 jsonschema.Draft202012Validator.check_schema(t.inputSchema)
@@ -43,7 +43,7 @@ class ServerTests(unittest.TestCase):
     def test_example_requests_are_read_only(self):
         workflows = (ROOT / "examples" / "WORKFLOWS.md").read_text(encoding="utf-8")
         calls = [json.loads(body) for body in re.findall(r"```json\n(.*?)\n```", workflows, re.S)]
-        self.assertEqual(len(calls), 13)
+        self.assertEqual(len(calls), 14)
         self.assertEqual(len({call["name"] for call in calls}), len(calls))
         for call in calls:
             name, args = call["name"], call["arguments"]

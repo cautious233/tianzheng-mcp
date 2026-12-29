@@ -26,6 +26,17 @@ async def handle_list_tools() -> list[types.Tool]:
 def all_tools() -> list[types.Tool]:
     tools = core_tools()
     for tool in tools:
+        if tool.name in {"column_create", "column_create_grid"}:
+            props = tool.inputSchema["properties"]
+            for key in ("width", "depth", "height"):
+                props[key].update(minimum=1, maximum=10000000)
+            for key in ("bays", "depths"):
+                if key in props:
+                    props[key].update(minItems=1, maxItems=127, items=dict(addons.N, exclusiveMinimum=0.001))
+            props["rotation_deg"] = dict(addons.N, minimum=-360, maximum=360, default=0,
+                                         description="各柱截面绕自身中心逆时针旋转的角度，不旋转柱网。")
+            tool.inputSchema["additionalProperties"] = False
+            tool.description += " 直接创建天正矩形柱，无需种子。每批最多 256 根，任一柱心冲突则整批拒绝。"
         if tool.name == "beam_create":
             tool.inputSchema["properties"]["use_template"] = {"type":"boolean","default":False}
             tool.description += " 默认直接创建，use_template=true 使用旧版单梁模板。"
@@ -37,7 +48,7 @@ def all_tools() -> list[types.Tool]:
             tool.inputSchema["additionalProperties"] = False
             tool.description += " 可直接写天正编号、显隐及纸面字高。"
             if door:
-                tool.description += " 可指定二维门型与镜像方向。省略时保留天正当前门型。"
+                tool.description += " 可指定门型与镜像，指定门型默认同步三维。两项门型参数均省略时沿用天正设置。"
         if tool.name in ("room_create", "room_detect"):
             tool.inputSchema["properties"]["allow_dialog"] = {"type":"boolean","default":False}
             if tool.name=="room_detect":
@@ -132,7 +143,7 @@ def _dispatch(name: str, a: dict) -> dict:
 # ═══════════════════════════════════════════
 
 async def main():
-    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.4.0",
+    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.5.0",
         capabilities=server.get_capabilities(notification_options=NotificationOptions(), experimental_capabilities={}))
     logger.info("Tianzheng T20 V9 MCP Server starting (stdio) ...")
     async with stdio_server() as (read_stream, write_stream):

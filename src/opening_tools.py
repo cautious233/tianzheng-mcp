@@ -141,20 +141,30 @@ def schedule(rows, handles=None, kind="all", window=None, skip=0, limit=50, summ
                 continue
         filtered.append(r)
         if r.get("mark"):
-            specs[r["mark"]].add((r["kind"], r.get("plan_symbol"), r.get("width"), r.get("height")))
+            specs[r["mark"]].add((r["kind"], r.get("plan_symbol"), r.get("model_symbol"),
+                                  r.get("width"), r.get("height")))
     for r in filtered:
         issues = list(r["issues"]) or _geometry(r, walls[r["wall_handle"]])
         if r.get("definition_matches") is False:
             issues.append("modified_symbol")
+        if r.get("model_definition_matches") is False:
+            issues.append("modified_model")
+        elif r.get("door_style") and "model_definition_matches" in r and r["model_definition_matches"] is None:
+            issues.append("unverified_model")
+        if r.get("model_matches_plan") is False:
+            issues.append("model_plan_mismatch")
+        if r.get("model_fits_opening") is False:
+            issues.append("model_size_mismatch")
         if r.get("mark") and len(specs[r["mark"]]) > 1:
             issues.append("conflicting_mark")
         flagged += bool(issues)
         if not summary_only and skip <= matched < skip + limit:
             page.append(dict(r, issues=issues))
         matched += 1
-        key = (r["kind"], r.get("mark"), r.get("plan_symbol"), *(r.get(k) for k in DIMS))
+        key = (r["kind"], r.get("mark"), r.get("plan_symbol"), r.get("model_symbol"), *(r.get(k) for k in DIMS))
         if key not in groups:
-            groups[key] = dict(kind=r["kind"], **{k:r.get(k) for k in (*DIMS,"mark","plan_symbol","door_style")}, count=0)
+            groups[key] = dict(kind=r["kind"], **{k:r.get(k) for k in
+                (*DIMS,"mark","plan_symbol","door_style","model_symbol","door_model")}, count=0)
         groups[key]["count"] += 1
         if (r.get("width") or 0) > 0 and (r.get("height") or 0) > 0:
             area += r["width"] * r["height"] / 1e6
@@ -213,6 +223,9 @@ def opening_schedule(doc, **args):
                     or any(abs(detail[k] - r[k]) > EPS for k in ("width","height"))):
                 raise RuntimeError("Opening changed while reading its symbol: " + h)
             r.update(detail["properties"])
+            r.update(detail.get("model_check") or {})
+            if r.get("door_model") and r.get("model_definition_matches") is not True:
+                r["door_model"] = None
             r["definition_matches"] = detail.get("definition_matches")
             if r.get("door_style") and r["definition_matches"] is not True:
                 r["door_style"] = None
