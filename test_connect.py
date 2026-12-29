@@ -15,7 +15,12 @@ async def check():
         info = await session.initialize()
         tools = await session.list_tools()
         names = {tool.name for tool in tools.tools}
-        assert len(names) == 60 and {"number_axes", "tarch_status", "room_detect", "stair_create", "beam_create", "slab_create"} <= names
+        assert len(names) == len(tools.tools) == 73
+        assert {"list_door_styles","edit_opening_symbols"} <= names
+        assert {"number_axes", "tarch_status", "room_detect", "stair_create", "beam_create", "slab_create"} <= names
+        assert {"renumber_axes", "renumber_parking_spaces", "sync_parking", "audit_links", "edit_section",
+                "opening_schedule", "opening_update", "find_text", "edit_native_text", "list_plot_media",
+                "export_sheets"} <= names
         assert {"native_section","native_leader","audit_drawing","set_wall_width","build_plan","read_rooms"} <= names
         assert {"axis_update", "axis_bind", "axis_links", "sync_axes", "read_section", "native_status", "parking_links"} <= names
         assert not any(x.startswith("gui_") for x in names)

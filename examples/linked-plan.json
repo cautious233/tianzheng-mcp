@@ -1,0 +1,25 @@
+{
+  "drawing": "C:\\CAD\\T20-sample.dwg",
+  "dry_run": true,
+  "compact": true,
+  "steps": [
+    {"tool":"axis_create","args":{"bays":[6000,6000],"depths":[4000,4000]}},
+    {"tool":"number_axes","source":{"step":1,"indices":[0,1,2]},"args":{"side":"north"}},
+    {"tool":"number_axes","source":{"step":1,"indices":[3,4,5]},"args":{"side":"east"}},
+    {"tool":"wall_create_rect","args":{"x":0,"y":0,"width":12000,"depth":8000,"height":3500,"thickness":240}},
+    {"tool":"wall_create","args":{"points":[[6000,0],[6000,8000]],"thickness":200,"height":3500}},
+    {"tool":"door_insert","args":{"wall_x":1800,"wall_y":0,"width":1500,"height":2100,"mark":"M1521","mark_visible":true,"door_style":"double"}},
+    {"tool":"window_insert","args":{"wall_x":3000,"wall_y":8000,"width":1800,"height":1500,"sill":900,"mark":"C1815","mark_visible":true}},
+    {"tool":"window_insert","args":{"wall_x":9000,"wall_y":8000,"width":1800,"height":1500,"sill":900,"mark":"C1815","mark_visible":true}},
+    {"tool":"window_insert","args":{"wall_x":12000,"wall_y":5200,"width":2100,"height":1500,"sill":900,"mark":"C2115","mark_visible":true}},
+    {"tool":"door_insert","args":{"wall_x":6000,"wall_y":1800,"width":1000,"height":2100,"mark":"M1021","mark_visible":true,"door_style":"single"}},
+    {"tool":"native_text","args":{"point":[2100,4480],"text":"办公区","height":3.5}},
+    {"tool":"native_text","args":{"point":[8020,4480],"text":"会议室","height":3.5}},
+    {"tool":"native_section","args":{"points":[[4300,-600],[4300,2700],[7500,2700],[7500,8600]],"direction":[2000,0],"text":"Ⅰ","show_line":true}},
+    {"tool":"dimension_create","args":{"points":[[0,0],[6000,0],[12000,0]],"offset":-1350}},
+    {"tool":"native_text","args":{"point":[3420,-4550],"text":"平面及连续剖切示例   1∶40","height":5}},
+    {"tool":"create_parking_spaces","args":{"start_point":[28000,0],"end_point":[45500,0]}},
+    {"tool":"number_parking_spaces","source":{"step":16},"args":{"prefix":"P-","digits":2,"height":3.5}},
+    {"tool":"native_text","args":{"point":[34400,-2200],"text":"车位编号示例   1∶50","height":5}}
+  ]
+}

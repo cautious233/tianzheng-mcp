@@ -91,6 +91,15 @@ def create(d, name, args):
 
 def run(d, name, args):
     import native_bridge
+    if name in {"renumber_axes","renumber_parking_spaces"}:
+        from revision import numbering
+        return native_bridge.call(d, name, **numbering(name, **args))
+    if name == "find_text":
+        args = dict(args)
+        if "window" in args:
+            args["points"] = args.pop("window")
+    if name in {"find_text","audit_links","sync_parking","edit_section","edit_native_text"}:
+        return native_bridge.call(d, name, **args)
     if name == "number_axes":
         return native_bridge.number_axes(d, **args)
     if name == "native_section":

@@ -8,7 +8,7 @@ from t20_arch_mcp import acad_conn, axis_grid
 class IntegratedTest(unittest.TestCase):
     def setUp(self):
         self.schemas = {k:v.schema for k,v in addons.TOOLS.items()}
-        self.data = {"drawing":"scratch.dwg","steps":[
+        self.data = {"drawing":"scratch.dwg","dry_run":False,"steps":[
             {"tool":"native_leader","args":{"points":[[0,0],[1,1],[4,1]],"text":"A"}},
             {"tool":"set_wall_width","args":{"handle":"9A","width":200}},
             {"tool":"native_text","args":{"template_handle":"AB","point":[5,4],"text":"楼梯"}}]}
@@ -21,6 +21,11 @@ class IntegratedTest(unittest.TestCase):
     def test_preview(self):
         self.data['dry_run'] = True
         self.assertEqual(addons.batch(self.data,self.schemas,self.execute)['checked'],3)
+        self.assertFalse(self.calls)
+
+    def test_missing_dry_run_only_previews(self):
+        del self.data["dry_run"]
+        self.assertTrue(addons.batch(self.data, self.schemas, self.execute)["dry_run"])
         self.assertFalse(self.calls)
 
     def test_stop_at_error(self):

@@ -19,15 +19,27 @@ def wait_for_idle(doc):
     raise RuntimeError("AutoCAD has not returned to its command prompt.")
 
 
+def checked_command(command):
+    """Keep generated expressions below the T20 V9 command-line buffer.
+
+    Passing a long expression or splitting one across SendCommand lines can
+    hang the host. Large data belongs in the typed bridge or a points file.
+    """
+    if len(command.encode("utf-8")) > 1900:
+        raise ValueError("CAD command too long. Split the request or use a typed MCP tool.")
+    return command
+
+
 def evaluate(doc, form):
     with tempfile.TemporaryDirectory(prefix="t20-opening-") as folder:
         reply = Path(folder) / "result.txt"
         form = " ".join(line.strip() for line in form.splitlines())
-        doc.SendCommand(
+        command = (
             f'((lambda (/ r f) (setq r {form} '
             f'f (open "{reply.as_posix()}" "w")) '
-            '(princ r f) (close f)))\n'
+            '(princ r f) (close f)))'
         )
+        doc.SendCommand(checked_command(command) + "\n")
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if reply.exists():
@@ -95,7 +107,47 @@ def plan_display(doc, handle, symbol):
     return detail
 
 
+def _finish_symbol(doc, wall, handle, symbol, options):
+    """Configure only the just-created native object in its existing undo group."""
+    import native_bridge
+    try:
+        reply = native_bridge.call(doc, "edit_opening_symbols", _new_opening=True, apply=True,
+                                   openings=[dict(handle=handle, expected_symbol=symbol, **options)])
+        row, = reply["rows"]
+        if row["handle"] != handle or row["wall_handle"] != wall or not reply.get("applied"):
+            raise RuntimeError("Wrong opening readback.")
+        return row["after"]
+    except Exception as error:
+        # Only the handle and host captured from this call reach this cleanup.
+        # Never delete an existing door, a different active drawing or a guessed entlast.
+        try:
+            wait_for_idle(doc)
+            if str(doc.Application.ActiveDocument.FullName).casefold() != str(doc.FullName).casefold():
+                raise RuntimeError("The drawing changed.")
+            status = evaluate(doc, f"""((lambda (e w / d)
+              (if (and e w (setq d (entget e)) (= (cdr (assoc 0 d)) "TCH_OPENING")
+                       (member (cons 330 w) d) (member (cons 330 e) (entget w)) (entdel e)
+                       (not (entget e)) (not (member (cons 330 e) (entget w))))
+                  "removed" "unverified")) (handent "{handle}") (handent "{wall}"))""")
+            if status != "removed":
+                raise RuntimeError("Door or wall references remain.")
+        except Exception as cleanup:
+            raise RuntimeError(f"Inspect opening {handle} on wall {wall} before retrying. "
+                               f"Rollback unverified: {cleanup}") from error
+        raise RuntimeError(f"Opening symbol rejected. New opening removed: {error}") from error
+
+
+def validate_mark(mark):
+    """Match the native string contract before an opening or parent wall is made."""
+    if (not isinstance(mark, str) or (mark and not mark.strip())
+            or re.search(r"[\x00-\x1f\x7f-\x9f]", mark)
+            or len(mark.encode("utf-16-le")) > 128):
+        raise ValueError("Expected one opening mark of up to 64 UTF-16 units, or an empty string to clear.")
+
+
 def insert_opening(name, args, doc):
+    if "mark" in args:
+        validate_mark(args["mark"])
     door = name == "door_insert"
     x, y = args["wall_x"], args["wall_y"]
     width = args.get("width", 900 if door else 1800)
@@ -105,8 +157,9 @@ def insert_opening(name, args, doc):
         raise ValueError("Coordinates and dimensions must be finite numbers.")
     if width <= 0 or height <= 0 or sill < 0:
         raise ValueError("Width and height must be positive and sill nonnegative.")
-    if doc.GetVariable("TILEMODE") != 1:
-        raise ValueError("Open model space before inserting openings.")
+    undo = doc.GetVariable("UNDOCTL")
+    if doc.ReadOnly or doc.GetVariable("TILEMODE") != 1 or undo & 8 or not undo & 1:
+        raise RuntimeError("A writable model and an independent undo group are required.")
     wall = evaluate(doc, FIND_WALL.format(x=x, y=y, width=width, top=height + sill))
     if not re.fullmatch(r"W:[0-9a-fA-F]+", wall):
         raise ValueError(wall)
@@ -150,14 +203,25 @@ def insert_opening(name, args, doc):
                  "T20 rejected the requested kind, position, host or dimensions. New opening removed."))))))
       (entlast) (handent "{wall}") (list {x} {y} (caddr (vlax-curve-getStartPoint (handent "{wall}")))))
     """
+    options = {k:args[k] for k in ("mark","mark_visible","mark_height","door_style","mirror") if k in args}
+    if "door_style" in options:
+        import native_bridge
+        styles = native_bridge.call(doc, "list_door_styles")
+        target = next((s for s in styles.get("styles", []) if s["door_style"] == options["door_style"]), None)
+        if not styles.get("library_verified") or target is None:
+            raise RuntimeError("The requested T20 door library style is unavailable.")
+        if target["in_drawing"] and target["definition_matches"] is not True:
+            raise RuntimeError("An existing door definition has been customized. No opening created.")
     doc.StartUndoMark()
     try:
         result = evaluate(doc, create)
+        match = re.fullmatch(r"O:([0-9A-Fa-f]+):([0-9A-Fa-f]+):(.*)", result)
+        if not match:
+            raise RuntimeError(result)
+        properties = _finish_symbol(doc, match[1], match[2], match[3], options) if options else {}
     finally:
         doc.EndUndoMark()
-    match = re.fullmatch(r"O:([0-9A-Fa-f]+):([0-9A-Fa-f]+):(.*)", result)
-    if not match:
-        raise RuntimeError(result)
     return {"success": True, "entity_type": "TCH_OPENING", "kind": "door" if door else "window",
             "handle": match[2], "wall_handle": match[1], "wall_x": x, "wall_y": y,
-            "width": width, "height": height, "sill": sill, **plan_display(doc, match[2], match[3])}
+            "width": width, "height": height, "sill": sill, **properties,
+            **plan_display(doc, match[2], properties.get("plan_symbol", match[3]))}

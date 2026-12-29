@@ -16,6 +16,7 @@ namespace T20Mcp
         const string kernel = "tch_kernal.arx";
         const string KnownBuild = "8AAB93D7FC5B62BCD8C27D4AF330747613A65B8ADE56AE8AE3487B070BE34DF5";
         static P verified;
+        internal static string InstallRoot { get; private set; }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         static extern P GetModuleHandle(string name);
@@ -43,6 +44,7 @@ namespace T20Mcp
                         if (BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "") != KnownBuild)
                             break;
                     }
+                    InstallRoot = Directory.GetParent(Path.GetDirectoryName(m.FileName)).FullName;
                     verified = address;
                     return;
                 }

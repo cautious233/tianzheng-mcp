@@ -1,7 +1,6 @@
 """Structured MCP extensions. Control stays in the desktop worker's COM thread."""
 from dataclasses import dataclass
 import json
-from pathlib import Path
 from t20_arch_mcp import (acad_conn, axis_grid, inspect_deep, layers, measure, nl_parser,
                           opening_library, parking, plot_export, template_clone,
                           tianzheng_query, wall_width)
@@ -10,7 +9,7 @@ S = {"type": "string", "minLength": 1}
 N = {"type": "number"}
 POS = {"type": "number", "exclusiveMinimum": 0}
 PT = {"type": "array", "items": N, "minItems": 2, "maxItems": 2}
-HANDLE = {"type": "string", "pattern": "^[0-9a-fA-F]{1,16}$"}
+HANDLE = {"type": "string", "pattern": "^(?!0+$)[0-9a-fA-F]{1,16}$"}
 LIMIT = {"type": "integer", "minimum": 1, "maximum": 2000}
 DOC = dict(S, description="必须与 tarch_status 返回的 full_name 一致")
 
@@ -36,8 +35,9 @@ TOOLS = {}
 
 def add(name, desc, fn, required='', write=False, **fields):
     keys = required.split()
-    if write:
+    if name != "preview_natural_language":
         fields["drawing"] = DOC
+    if write:
         keys.append("drawing")
     TOOLS[name] = Entry(desc, schema(fields, keys), fn, write)
 
@@ -79,8 +79,9 @@ add("number_parking_spaces", "按给定顺序用天正文字标注矩形车位�
     None, "handles", True, handles=array(HANDLE),template_handle=HANDLE, height=POS,
     prefix={"type":"string"},start={"type":"integer","minimum":0},digits={"type":"integer","minimum":1,"maximum":8})
 add("list_plot_devices", "查询出图设备", plot_export.list_plot_devices)
-add("export_pdf", "当前布局输出到新的本地 PDF 文件，会修改该布局打印参数", None,
-    "path", True, path=S, config=S, media=S, plot_style=S)
+add("export_pdf", "把模型空间全图打印为新的本地 PDF。默认临时打印配置、A3 满版、自动适配。use_layout=true 使用旧 COM 路径，修改当前布局打印参数，可能触发阅读器。",
+    None, "path", True, path=S, config=S, media=S, plot_style={"type":"string"},
+    use_layout={"type":"boolean","default":False})
 add("audit_drawing", "核对模型空间内门窗双向宿主关系、楼梯级数与对象类型", None)
 add("read_rooms", "读取已识别房间的名称、编号、面积、周长，不打开对话框", None)
 add("native_text", "直接创建天正单行文字，默认纸面字高 3.5 mm。仅显式传模板时复制本图文字。", None,
@@ -133,15 +134,83 @@ add("list_opening_templates", "列出本图登记的门窗宽度及句柄，使�
 add("stair_display", "设置三跑整梯的楼层表达、单侧扶手或上下箭头，读回参数", None,
     "handle", True, handle=HANDLE, level={"enum":["首层","中间层","最高层"]},
     handrail={"enum":["left","right","both","none"]}, arrows={"type":"boolean"})
-add("build_plan", "单次调用，按顺序执行构件和标注。先整体校验参数，首错停止并列出已完成项，不自动回滚整批。",
-    None, "steps", True, steps=array(schema({"tool":S,"args":{"type":"object"}},["tool","args"]),1,80),
-    dry_run={"type":"boolean"})
+source = schema(dict(step={"type":"integer","minimum":1,"maximum":79},
+                     indices=dict(array({"type":"integer","minimum":0,"maximum":511},1,256),uniqueItems=True)),
+                ["step"])
+add("build_plan", "默认仅预检，明确 dry_run=false 才顺序执行。source.step 可引用前序创建的对象（步骤从 1 起，indices 从 0 起），compact=true 精简回执。首错停止，保留已完成项。",
+    None, "steps", True, steps=array(schema({"tool":S,"args":{"type":"object"},"source":source},["tool","args"]),1,80),
+    dry_run={"type":"boolean","default":True},compact={"type":"boolean","default":False})
+
+APPLY = {"type":"boolean","default":False,"description":"默认只读预览。明确传 true 才应用。"}
+PAGED = dict(skip={"type":"integer","minimum":0,"maximum":2147483647},
+             limit={"type":"integer","minimum":1,"maximum":100,"default":50})
+LABEL = dict(S, maxLength=32)
+PAPER = dict(POS, maximum=100)
+NATIVE_STRING = dict(S, maxLength=1024)
+NUMBERING = dict(handles=array(HANDLE), labels=array(LABEL), expected=array(LABEL), apply=APPLY,
+                 prefix={"type":"string","maxLength":24}, digits={"type":"integer","minimum":1,"maximum":8},
+                 start={"type":"integer","minimum":1,"maximum":99999999})
+add("renumber_axes", "按句柄顺序批量改两端轴号，保留原对象和关联。用 labels 指定，或按数字/跳过 I、O、Z 的字母生成。expected 可核对旧号。默认预览。",
+    None, "handles", True, **NUMBERING, series={"enum":["numeric","letter"]})
+add("renumber_parking_spaces", "按车位句柄顺序改已有编号并重新居中，保留天正文字句柄。可传 labels 或 prefix、start、digits。默认预览。",
+    None, "handles", True, **NUMBERING)
+add("sync_parking", "只修复指定矩形车位上已关联的文字位置。保留原编号。默认预览。",
+    None, "handles", True, handles=array(HANDLE), apply=APPLY)
+add("audit_links", "只读扫描模型空间 DOTE 轴线和 PKNG 车位的编号关联。默认只列问题，可分页取回全部句柄。不会自动绑定或删改。",
+    None, "drawing", kind={"enum":["all","axes","parking"]}, include_ok={"type":"boolean"}, **PAGED)
+add("find_text", "只读查找模型空间顶层天正单行文字和 CAD TEXT/MTEXT。可按包含文字、图层或插入点所在 WCS 矩形筛选。返回总数及下一页 skip。",
+    None, "drawing", contains=NATIVE_STRING, layer=S, match_case={"type":"boolean"}, window=array(PT,2,2), **PAGED)
+change = schema(dict(handle=HANDLE,expected=NATIVE_STRING,text=NATIVE_STRING,point=PT,height=PAPER),
+                ["handle","expected"])
+change["anyOf"] = [{"required":[field]} for field in ("text","point","height")]
+add("edit_native_text", "按句柄批量修改天正单行文字、位置或纸面字高。expected 必须与原文完全一致，车位文字请用 renumber_parking_spaces。默认预览，应用时整批提交或回滚。",
+    None,"changes",True,changes=array(change,1,80),apply=APPLY)
+index = {"type":"integer","minimum":0,"maximum":509}
+vertex_edit = {"oneOf":[
+    schema(dict(op={"enum":["move","insert"]},index=index,point=PT),["op","index","point"]),
+    schema(dict(op={"const":"remove"},index=index),["op","index"])]}
+add("edit_section", "原位局部修改一个天正连续剖切。flip=true 反向剖视。按顺序 move/insert/remove，索引从 0 起，插入在指定下标前。省略的样式保留。默认预览。",
+    None,"handle",True,handle=HANDLE,edits=array(vertex_edit,1,255),flip={"type":"boolean"},
+    text=dict(S,maxLength=64),height=PAPER,show_line={"type":"boolean"},corner_labels={"type":"boolean"},apply=APPLY)
+TOOLS["edit_section"].schema["anyOf"] = [
+    {"required":[k]} for k in ("edits","text","height","show_line","corner_labels")
+] + [{"required":["flip"],"properties":{"flip":{"const":True}}}]
+
+MARK = {"type":"string","maxLength":64,"description":"天正原生门窗编号，空字符串清空。"}
+DOOR_STYLE = {"enum":["single","double","single_60","double_60","single_half","double_half","rolling_center"],
+              "description":"天正二维门库，依次为单扇全开、双扇全开、单／双扇60度、单／双扇半开、居中卷帘门。省略保留宿主样式。"}
+MIRROR = {"enum":["wall","normal","both"],"description":"以门心为基点，wall 绕墙方向镜像，normal 绕墙法线镜像，both 两者都做。"}
+MARKS = dict(mark=MARK,mark_visible={"type":"boolean"},mark_height=PAPER)
+OPTIONS = dict(**MARKS, door_style=DOOR_STYLE,mirror=MIRROR)
+opening_symbol = schema(dict(handle=HANDLE,**OPTIONS,expected_mark=MARK,expected_symbol=dict(S,maxLength=255),
+                             expected_flags={"type":"integer"},expected_angle_deg=N),["handle"])
+opening_symbol["anyOf"] = [{"required":[field]} for field in OPTIONS]
+add("list_door_styles", "列出本机已适配的天正二维门样式、图中是否已有同名定义、已安装门库是否通过校验。",
+    None, "drawing")
+add("edit_opening_symbols", "原位修改天正门窗编号、显隐及纸面字高。门可改二维门型、绕墙方向或法线镜像。只影响选中对象，保留三维样式。可用 expected_* 核对旧值。默认预览，整批提交或回滚。",
+    None,"openings",True,openings=array(opening_symbol,1,80),apply=APPLY)
+add("opening_schedule", "只读汇总天正门窗编号、实际二维门型、洞口尺寸和面积，检查同号不同规格、墙端越界、重叠和宿主。可按插入点范围、类别、编号或句柄筛选。汇总不受分页影响。",
+    None, "drawing", handles=array(HANDLE), kind={"enum":["door","window","all"]}, window=array(PT,2,2), mark=MARK,
+    summary_only={"type":"boolean"}, **PAGED)
+dimensions = dict(width=POS,height=POS,sill={"type":"number","minimum":0})
+add("opening_update", "原位修改单个天正直墙门窗的洞宽、洞高或窗台高。校验相邻洞口、墙高和双向宿主。expected 可核对原尺寸，默认预览。",
+    None, "handle", True, handle=HANDLE, apply=APPLY, expected=dict(schema(dimensions,[]),minProperties=1),
+    **dimensions)
+TOOLS["opening_update"].schema["anyOf"] = [{"required":[k]} for k in dimensions]
+
+PREVIEWS = {"axis_bind","renumber_axes","renumber_parking_spaces","sync_parking","edit_native_text","edit_section",
+            "opening_update","edit_opening_symbols","export_sheets"}
+sheet = schema(dict(window=array(PT,2,2),media=S,scale=dict(POS, maximum=1e7)), ["window","media"])
+add("list_plot_media", "只读列出本机 DWG To PDF.pc3 支持的标准纸张名及打印样式表。",
+    None, "drawing")
+add("export_sheets", "模型空间按 WCS 窗口顺序出一份多页 PDF，不改布局。每页指定 media 与 window，可指定 scale 比例分母，省略自动适配。默认只预检，apply=true 出图，禁止覆盖文件。",
+    None, "path sheets", True, path=S, sheets=array(sheet,1,24), plot_style={"type":"string"}, apply=APPLY)
 
 
-def check_target(doc, expected):
+def check_target(doc, expected, writable=True):
     if str(doc.FullName).casefold() != expected.casefold():
         raise ValueError("Active document differs from drawing. Read tarch_status again.")
-    if doc.ReadOnly or doc.GetVariable("TILEMODE") != 1:
+    if writable and (doc.ReadOnly or doc.GetVariable("TILEMODE") != 1):
         raise ValueError("Open a writable model-space drawing.")
 
 
@@ -155,9 +224,9 @@ def invoke(name, args, app, doc):
     entry = TOOLS[name]
     data = dict(args)
     json.dumps(data, allow_nan=False)
-    if name == "axis_bind" and ("drawing" not in data or type(data.get("apply", False)) is not bool):
+    if name in PREVIEWS and ("drawing" not in data or type(data.get("apply", False)) is not bool):
         raise ValueError("Expected drawing and an optional boolean apply.")
-    write = entry.write and (name != "axis_bind" or data.get("apply") is True)
+    write = entry.write and (name not in PREVIEWS or data.get("apply") is True)
     if write:
         check_target(doc, data.pop("drawing"))
     elif "drawing" in data and str(doc.FullName).casefold() != data.pop("drawing").casefold():
@@ -176,6 +245,9 @@ def invoke(name, args, app, doc):
             if name == "scan_templates":
                 response.pop("hint",None)
             return response
+        if name in {"opening_schedule","opening_update"}:
+            from opening_tools import opening_schedule, opening_update
+            return (opening_schedule if name == "opening_schedule" else opening_update)(doc, **data)
         if name == "list_opening_templates":
             return result(opening_library.entries(doc.FullName))
         if name == "register_opening_template":
@@ -184,17 +256,30 @@ def invoke(name, args, app, doc):
                 raise ValueError("Expected a model-space opening.")
             return result(opening_library.register(obj.Handle, float(obj.Width), data["kind"],
                                                    document=doc.FullName))
+        if name in {"list_plot_media","list_door_styles","edit_opening_symbols"}:
+            import native_bridge
+            return native_bridge.call(doc, name, **data)
+        if name == "export_sheets":
+            from sheet_export import sheets
+            return sheets(doc, **data)
         if name == "export_pdf":
             if data.get("config","DWG To PDF.pc3").casefold() != "dwg to pdf.pc3":
                 raise ValueError("Only DWG To PDF.pc3 is allowed.")
+            if not data.pop("use_layout", False):
+                from sheet_export import sheets
+                media = data.get("media","ISO_full_bleed_A3_(420.00_x_297.00_MM)")
+                info = sheets(doc, data["path"], [{"media":media}], apply=True,
+                              plot_style=data.get("plot_style","monochrome.ctb"))
+                return dict(info, config=info["device"], plot_type="extents", media=media,
+                            document=doc.Name, layout=doc.ActiveLayout.Name, ok=True)
             if not plot_export.DEFAULT_CONFIG in plot_export.list_plot_devices()["configs"]:
                 raise ValueError("DWG To PDF.pc3 unavailable.")
-            dest = Path(data["path"])
-            if not dest.is_absolute() or dest.drive.startswith(chr(92)) or dest.suffix.lower() != ".pdf" or dest.exists():
-                raise ValueError("Specify a new local absolute PDF path.")
+            from sheet_export import output_path
+            output_path(data["path"])
             info = plot_export.export_pdf(**data, overwrite=False)
-            info["success"] = info["magic"] == "%PDF-"
-            return info
+            if info.get("magic") != "%PDF-":
+                raise RuntimeError("Unexpected PDF signature.")
+            return result(info)
         from native_ops import run
         return run(doc, name, data)
 
@@ -209,29 +294,40 @@ BATCH = {"axis_create","number_axes","axis_update","sync_axes","wall_create","wa
 
 def batch(data, schemas, execute):
     import jsonschema
+    from plan_refs import materialize, summarize
     # Reject non-JSON floats before any command reaches AutoCAD.
     json.dumps(data,allow_nan=False)
     jsonschema.validate(data, TOOLS["build_plan"].schema)
-    prepared = []
-    for i, step in enumerate(data["steps"]):
-        name, args = step["tool"], dict(step["args"])
+    steps = data["steps"]
+    def prepare(i, done=None):
+        step = steps[i]
+        name = step["tool"]
+        args = materialize(step, steps[:i], done)
         if name not in BATCH or "drawing" in args:
             raise ValueError(f"Disallowed tool or target override in step {i+1}: {name}")
         if name in TOOLS:
             args["drawing"] = data["drawing"]
         spec = dict(schemas[name], additionalProperties=False)
         jsonschema.validate(args, spec)
-        prepared.append((name,args))
-    if data.get("dry_run"):
+        if name in {"door_insert", "window_insert"} and "mark" in args:
+            from t20_openings import validate_mark
+            validate_mark(args["mark"])
+        return name, args
+    prepared = [prepare(i) for i in range(len(steps))]
+    if data.get("dry_run", True) is not False:
         return dict(success=True, dry_run=True, checked=len(prepared),completed=[])
     done = []
+    def receipt():
+        return summarize(done) if data.get("compact") else done
     for i,(name,args) in enumerate(prepared):
         try:
+            if "source" in steps[i]:
+                name, args = prepare(i, done)
             outcome = execute(name,args)
         except Exception as err:
             outcome = dict(success=False,error=str(err))
         if not outcome.get("success"):
             return dict(success=False, failed_step=i+1, tool=name, detail=outcome,
-                        completed=done, message="Batch stopped. Check the failed step before retrying.")
+                        completed=receipt(), message="Batch stopped. Check the failed step before retrying.")
         done.append(dict(tool=name,result=outcome))
-    return dict(success=True,completed=done)
+    return dict(success=True,completed=receipt())

@@ -41,6 +41,21 @@ namespace T20Mcp
         public double top { get; set; }
         public string[] labels { get; set; }
         public double ltscale { get; set; }
+        public string[] expected { get; set; }
+        public int skip { get; set; }
+        public int? limit { get; set; }
+        public bool include_ok { get; set; }
+        public string kind { get; set; }
+        public string layer { get; set; }
+        public string contains { get; set; }
+        public bool match_case { get; set; }
+        public bool flip { get; set; }
+        public VertexEdit[] edits { get; set; }
+        public TextChange[] changes { get; set; }
+        public OpeningSymbol[] openings { get; set; }
+        public SheetSpec[] sheets { get; set; }
+        public string ticket { get; set; }
+        public string plot_style { get; set; }
     }
 
     internal sealed partial class Bridge
@@ -59,9 +74,16 @@ namespace T20Mcp
         internal static object Run(Document doc, Request r)
         {
             if (r.action == "status") return Plugin.Status(doc);
+            if (r.action == "list_plot_media" || r.action == "export_sheets")
+                return Publish.Run(doc, r);
             var db = doc.Database;
             bool read = r.action == "axis_links" || r.action == "read_section" || r.action == "parking_links"
-                || (r.action == "axis_bind" && !r.apply);
+                || r.action == "audit_links" || r.action == "find_text"
+                || r.action == "opening_info" || r.action == "list_door_styles"
+                || (!r.apply && r.action == "edit_opening_symbols")
+                || (!r.apply && (r.action == "axis_bind" || r.action == "renumber_axes" ||
+                    r.action == "renumber_parking_spaces" || r.action == "edit_native_text" ||
+                    r.action == "edit_section" || r.action == "sync_parking"));
             if (!read && (doc.IsReadOnly || !db.TileMode))
                 throw new InvalidOperationException("Open a writable model-space drawing.");
             using (var tx = db.TransactionManager.StartTransaction())
@@ -71,6 +93,16 @@ namespace T20Mcp
                 switch (r.action)
                 {
                     case "native_text": result = op.SingleText(r); break;
+                    case "find_text": result = op.FindText(r, !doc.IsReadOnly && db.TileMode); break;
+                    case "edit_native_text": result = op.EditText(r); break;
+                    case "audit_links": result = op.AuditLinks(r); break;
+                    case "opening_info": result = op.OpeningInfo(r); break;
+                    case "list_door_styles": result = op.DoorStyles(); break;
+                    case "edit_opening_symbols": result = op.EditOpenings(r); break;
+                    case "renumber_axes":
+                    case "sync_parking":
+                    case "renumber_parking_spaces": result = op.Renumber(r); break;
+                    case "edit_section": result = op.EditSection(r); break;
                     case "beam_create": result = op.Beam(r); break;
                     case "parking_links":
                     case "number_parking_spaces": result = op.Parking(r); break;

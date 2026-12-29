@@ -1,0 +1,11 @@
+{
+  "drawing": "C:\\CAD\\T20-sample.dwg",
+  "path": "C:\\CAD\\T20-sample-review.pdf",
+  "apply": false,
+  "plot_style": "monochrome.ctb",
+  "sheets": [
+    {"window":[[-5880,-5210],[17880,11590]],"media":"ISO_full_bleed_A2_(594.00_x_420.00_MM)","scale":40},
+    {"window":[[25900,-5625],[46900,9225]],"media":"ISO_full_bleed_A3_(420.00_x_297.00_MM)","scale":50},
+    {"window":[[51500,0],[72500,14850]],"media":"ISO_full_bleed_A3_(420.00_x_297.00_MM)","scale":50}
+  ]
+}

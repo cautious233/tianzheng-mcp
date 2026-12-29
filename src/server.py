@@ -1,5 +1,5 @@
-"""天正 T30 MCP Server — T30 LISP API 建筑制图"""
-import json, logging, sys, asyncio, os
+"""MCP stdio entry point for the T20 V9 desktop worker."""
+import json, logging, sys, asyncio
 from typing import Any
 
 import mcp.types as types
@@ -8,15 +8,11 @@ from mcp.server import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
 
-from utils import init_com, ensure_ready, lisp_eval, lisp_write_file, send_cmd, check_tarch, get_doc
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [T20 V9] %(message)s", stream=sys.stderr)
 logger = logging.getLogger("tarch-mcp")
 
 server = Server("tianzheng-mcp")
-
-# T30 LISP 目录
-T30_LISP = "C:/Tangent/TArchT30V1/Lisp"
 
 # ═══════════════════════════════════════════
 # 工具清单
@@ -33,8 +29,15 @@ def all_tools() -> list[types.Tool]:
         if tool.name == "beam_create":
             tool.inputSchema["properties"]["use_template"] = {"type":"boolean","default":False}
             tool.description += " 默认直接创建，use_template=true 使用旧版单梁模板。"
-        if tool.name not in {"tarch_status", "eval_lisp", "list_entities"}:
+        if tool.name != "tarch_status":
             tool.inputSchema["properties"]["drawing"] = addons.DOC
+        if tool.name in {"door_insert","window_insert"}:
+            door = tool.name == "door_insert"
+            tool.inputSchema["properties"].update(addons.OPTIONS if door else addons.MARKS)
+            tool.inputSchema["additionalProperties"] = False
+            tool.description += " 可直接写天正编号、显隐及纸面字高。"
+            if door:
+                tool.description += " 可指定二维门型与镜像方向。省略时保留天正当前门型。"
         if tool.name in ("room_create", "room_detect"):
             tool.inputSchema["properties"]["allow_dialog"] = {"type":"boolean","default":False}
             if tool.name=="room_detect":
@@ -97,46 +100,13 @@ def core_tools() -> list[types.Tool]:
             inputSchema={"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"content":{"type":"string"},"height":{"type":"number","default":350}},"required":["x","y","content"]}),
 
         # ── 图层/视图 ──
-        types.Tool(name="layer_create", description="创建图层", inputSchema={"type":"object","properties":{"name":{"type":"string"},"color":{"type":"integer","default":7}},"required":["name"]}),
+        types.Tool(name="layer_create", description="创建或设置可用图层的 ACI 颜色并设为当前层。保留已锁定、冻结或关闭的图层。",
+            inputSchema=addons.schema(dict(name=dict(addons.S,maxLength=255),
+                color={"type":"integer","minimum":1,"maximum":255,"default":7}),["name"])),
         types.Tool(name="zoom_extents", description="缩放到全图", inputSchema={"type":"object","properties":{}}),
-        types.Tool(name="list_entities", description="列出天正实体", inputSchema={"type":"object","properties":{"entity_type":{"type":"string","default":"TCH_WALL","description":"天正实体类型 e.g. TCH_WALL/TCH_COLUMN/TCH_TEXT"}}}),
+        types.Tool(name="list_entities", description="统计当前图中指定 DXF 类别的实体总数。可用逗号分隔多个类别。", inputSchema={"type":"object","properties":{"entity_type":{"type":"string","default":"TCH_WALL","description":"天正实体类型 e.g. TCH_WALL/TCH_COLUMN/TCH_TEXT"}}}),
     ]
 
-# ═══════════════════════════════════════════
-# T30 LISP 模板
-# ═══════════════════════════════════════════
-
-# T30 内部 LISP 函数 dwall (DWALL.lsp) — 程序化创建墙体
-# 参数: start_pt end_pt thickness height left_offset right_offset
-WALL_LISP = """
-(setvar "OSMODE" 0)
-(setq wp1 (list {x1:.1f} {y1:.1f} 0.0))
-(setq wp2 (list {x2:.1f} {y2:.1f} 0.0))
-(dwall wp1 wp2 {thick:.0f} {height:.0f} {left:.0f} {right:.0f})
-"""
-
-# 柱子用 TGColumn 命令
-COLUMN_LISP = '(command "TGColumn" (list {cx:.1f} {cy:.1f}) "{w:.0f}" "{d:.0f}" "{h:.0f}")'
-
-# 门窗
-WINDOW_LISP = '(command "TGInsertWindow" (list {wx:.1f} {wy:.1f}) "{w:.0f}" "{h:.0f}" "{s:.0f}")'
-DOOR_LISP   = '(command "TGInsertDoor" (list {dx:.1f} {dy:.1f}) "{w:.0f}" "{h:.0f}")'
-
-# 楼梯
-STAIR_LISP = '(command "TStair" (list {x:.1f} {y:.1f}) "{width:.0f}" "{length:.0f}" "{steps}" "{type}")'
-
-# 楼板
-SLAB_LISP = '(command "TSlab" {pt_str} "{thick:.0f}" "{elev:.0f}")'
-
-# 梁
-BEAM_LISP = '(command "TBeam" (list {x1:.1f} {y1:.1f}) (list {x2:.1f} {y2:.1f}) "{w:.0f}" "{d:.0f}")'
-
-# 房间
-ROOM_LISP = '(command "TSpArea" (list {x:.1f} {y:.1f}) "{name}")'
-
-# ═══════════════════════════════════════════
-# 工具处理
-# ═══════════════════════════════════════════
 
 @server.call_tool()
 async def handle_call_tool(name: str, arguments: dict[str, Any] | None) -> list[types.TextContent]:
@@ -144,7 +114,7 @@ async def handle_call_tool(name: str, arguments: dict[str, Any] | None) -> list[
     try:
         if name == "preview_natural_language":
             result = addons.result(addons.TOOLS[name].fn(**args))
-        elif name == "build_plan" and args.get("dry_run"):
+        elif name == "build_plan" and args.get("dry_run", True) is not False:
             result = addons.batch(args, {t.name:t.inputSchema for t in all_tools()}, None)
         else:
             result = _dispatch(name, args)
@@ -153,122 +123,16 @@ async def handle_call_tool(name: str, arguments: dict[str, Any] | None) -> list[
         return [types.TextContent(type="text", text=json.dumps({"success":False,"error":str(e)}, ensure_ascii=False))]
 
 def _dispatch(name: str, a: dict) -> dict:
-    if name == "tarch_status":
-        return check_tarch()
-
-    if name == "eval_lisp":
-        r = lisp_eval(a["code"])
-        return {"success": r is not None, "result": r}
-
-    # ── 墙体 ──
-    if name == "wall_create":
-        pts = a["points"]; t = a.get("thickness",240); h = a.get("height",3000)
-        L = a.get("left_offset",120); R = a.get("right_offset",120)
-        for i in range(len(pts)-1):
-            code = WALL_LISP.format(x1=pts[i][0],y1=pts[i][1],x2=pts[i+1][0],y2=pts[i+1][1],thick=t,height=h,left=L,right=R)
-            lisp_eval(code, timeout=0.8)
-        return {"success":True,"message":f"墙体 {len(pts)-1} 段已创建","segments":len(pts)-1}
-
-    if name == "wall_create_rect":
-        x,y,w,d = a["x"],a["y"],a["width"],a["depth"]; t=a.get("thickness",240); h=a.get("height",3000)
-        corners = [(x,y),(x+w,y),(x+w,y+d),(x,y+d),(x,y)]
-        for i in range(4):
-            code = WALL_LISP.format(x1=corners[i][0],y1=corners[i][1],x2=corners[i+1][0],y2=corners[i+1][1],thick=t,height=h,left=120,right=120)
-            lisp_eval(code, timeout=0.8)
-        return {"success":True,"message":f"矩形外墙 {w}x{d} 已创建"}
-
-    # ── 柱子 ──
-    if name == "column_create":
-        send_cmd(COLUMN_LISP.format(cx=a["cx"],cy=a["cy"],w=a.get("width",600),d=a.get("depth",600),h=a.get("height",3000)), timeout=1.5)
-        return {"success":True,"message":"柱子已创建"}
-
-    if name == "column_create_grid":
-        ox,oy = a.get("origin_x",0),a.get("origin_y",0)
-        bays,depths = a["bays"],a["depths"]
-        w,d,h = a.get("width",600),a.get("depth",600),a.get("height",3000)
-        count = 0; x = ox
-        for b in bays:
-            y = oy
-            for dp in depths:
-                send_cmd(COLUMN_LISP.format(cx=x+b/2,cy=y+dp/2,w=w,d=d,h=h), timeout=1.0)
-                count += 1
-                y += dp
-            # last column at far end
-            y = oy
-            for dp in depths:
-                send_cmd(COLUMN_LISP.format(cx=x+b,cy=y+dp,w=w,d=d,h=h), timeout=1.0)
-                count += 1
-                y += dp
-            x += b
-        return {"success":True,"message":f"柱子 {count} 根已创建","count":count}
-
-    # ── 门窗 ──
-    if name == "window_insert":
-        send_cmd(WINDOW_LISP.format(wx=a["wall_x"],wy=a["wall_y"],w=a.get("width",1800),h=a.get("height",1500),s=a.get("sill",900)))
-        return {"success":True,"message":"窗已插入"}
-
-    if name == "door_insert":
-        send_cmd(DOOR_LISP.format(dx=a["wall_x"],dy=a["wall_y"],w=a.get("width",900),h=a.get("height",2100)))
-        return {"success":True,"message":"门已插入"}
-
-    # ── 楼梯 ──
-    if name == "stair_create":
-        send_cmd(STAIR_LISP.format(x=a["x"],y=a["y"],width=a.get("width",1200),length=a.get("length",5400),steps=a.get("steps",18),type=a.get("type",1)), timeout=2.0)
-        return {"success":True,"message":"楼梯已创建"}
-
-    # ── 楼板/梁 ──
-    if name == "slab_create":
-        pts = a["points"]
-        pt_str = " ".join(f"(list {p[0]:.1f} {p[1]:.1f} 0.0)" for p in pts)
-        send_cmd(SLAB_LISP.format(pt_str=pt_str,thick=a.get("thickness",120),elev=a.get("elevation",0)), timeout=1.5)
-        return {"success":True,"message":"楼板已创建"}
-
-    if name == "beam_create":
-        send_cmd(BEAM_LISP.format(x1=a["x1"],y1=a["y1"],x2=a["x2"],y2=a["y2"],w=a.get("width",300),d=a.get("depth",700)), timeout=1.5)
-        return {"success":True,"message":"梁已创建"}
-
-    # ── 房间 ──
-    if name == "room_create":
-        send_cmd(ROOM_LISP.format(x=a["x"],y=a["y"],name=a.get("name","房间")), timeout=1.5)
-        return {"success":True,"message":f"房间 '{a['name']}' 已创建"}
-
-    # ── 标注 ──
-    if name == "dimension_create":
-        pts = a["points"]; offset = a.get("offset",1000)
-        pt_str = " ".join(f"(list {p[0]:.1f} {p[1]:.1f} 0.0)" for p in pts)
-        send_cmd(f'(command "TMultAxisDim" {pt_str} {offset:.0f})', timeout=2.0)
-        return {"success":True,"message":f"尺寸标注 {len(pts)} 点已创建"}
-
-    if name == "text_create":
-        lisp = (f'(entmake (list (cons 0 "TEXT") (cons 8 "PUB_TEXT") '
-                f'(cons 10 (list {a["x"]:.0f} {a["y"]:.0f} 0)) '
-                f'(cons 40 {a.get("height",350)}) (cons 1 "{a["content"]}") (cons 7 "Standard")))')
-        lisp_eval(lisp)
-        return {"success":True,"message":f"文字 '{a['content']}' 已创建"}
-
-    # ── 图层/视图 ──
-    if name == "layer_create":
-        send_cmd(f'(command "_.LAYER" "M" "{a["name"]}" "C" {a.get("color",7)} "" "")')
-        return {"success":True,"message":f"图层 '{a['name']}' 已创建"}
-
-    if name == "zoom_extents":
-        send_cmd('_.ZOOM E')
-        return {"success":True,"message":"缩放到全图"}
-
-    if name == "list_entities":
-        etype = a.get("entity_type","TCH_WALL")
-        r = lisp_eval(f'(progn (setq ss (ssget "X" (list (cons 0 "{etype}")))) (if ss (itoa (sslength ss)) "0"))')
-        count = int(r) if r and r.replace("-","").isdigit() else 0
-        return {"success":True,"entity_type":etype,"count":count}
-
-    return {"success":False,"error":f"Unknown tool: {name}"}
-
+    # The server only submits a typed job. Never create a hidden AutoCAD
+    # process from a non-interactive SSH or service session.
+    from bridge import desktop_call
+    return desktop_call(name, a)
 # ═══════════════════════════════════════════
 # 启动
 # ═══════════════════════════════════════════
 
 async def main():
-    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.3.0",
+    options = InitializationOptions(server_name="tianzheng-mcp", server_version="1.4.0",
         capabilities=server.get_capabilities(notification_options=NotificationOptions(), experimental_capabilities={}))
     logger.info("Tianzheng T20 V9 MCP Server starting (stdio) ...")
     async with stdio_server() as (read_stream, write_stream):

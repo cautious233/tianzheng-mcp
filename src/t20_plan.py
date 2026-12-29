@@ -7,6 +7,7 @@ import pythoncom
 from win32com.client import Dispatch, VARIANT
 
 from t20_openings import evaluate, wait_for_idle
+from revision import row_label
 
 
 def number(value):
@@ -41,15 +42,6 @@ def layer(doc, name):
                 raise ValueError(f"Layer {name} is locked, frozen or off.")
             return item.Name
     return doc.Layers.Add(name).Name
-
-
-def row_label(index):
-    letters = "ABCDEFGHJKLMNPQRSTUVWXY"
-    result = ""
-    while index:
-        index, rem = divmod(index - 1, len(letters))
-        result = letters[rem] + result
-    return result
 
 
 def columns(doc, centers, args, created):

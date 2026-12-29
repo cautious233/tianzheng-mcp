@@ -50,7 +50,7 @@ namespace T20Mcp
 
     public sealed class Plugin : IExtensionApplication
     {
-        internal const string Version = "1.3.0";
+        internal const string Version = "1.4.0";
         static readonly Dictionary<Document, Watch> watches = new Dictionary<Document, Watch>();
         static DateTime nextCheck;
         static string registrationError;
@@ -125,8 +125,8 @@ namespace T20Mcp
                 axis_event_error = Attach(doc).LastError };
         }
 
-        // One closed set of typed operations. No shell, file path, arbitrary command,
-        // native symbol name, raw address or executable text is accepted here.
+        // One closed set of typed operations. Publishing accepts a UUID for a private
+        // temp folder, never an arbitrary output path, command or executable text.
         [LispFunction("T20MCPV1")]
         public static ResultBuffer Invoke(ResultBuffer args)
         {

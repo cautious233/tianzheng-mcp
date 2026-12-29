@@ -23,7 +23,7 @@ def request_form(path):
           out))))"""
 
 
-def call(doc, action, **params):
+def call(doc, action, *, _new_opening=False, **params):
     import win32process
     pid = win32process.GetWindowThreadProcessId(int(doc.Application.HWND))[1]
     target = str(doc.FullName or doc.Name)
@@ -32,10 +32,13 @@ def call(doc, action, **params):
     data = base64.b64encode(raw.encode("utf-8")).decode("ascii")
     if len(data) > 262144:
         raise ValueError("Split the native request into smaller batches.")
-    preview = action == "axis_bind" and params.get("apply", False) is False
-    if not preview and action not in {"status", "read_section", "axis_links", "parking_links"}:
+    from addons import PREVIEWS
+    preview = action in PREVIEWS and params.get("apply", False) is False
+    if not preview and action not in {"status", "read_section", "axis_links", "parking_links", "audit_links",
+                                      "find_text", "list_plot_media", "list_door_styles", "opening_info"}:
         undo = doc.GetVariable("UNDOCTL")
-        if doc.ReadOnly or doc.GetVariable("TILEMODE") != 1 or undo & 8 or not undo & 1:
+        own_group = _new_opening and action == "edit_opening_symbols"
+        if doc.ReadOnly or doc.GetVariable("TILEMODE") != 1 or (undo & 8 and not own_group) or not undo & 1:
             raise RuntimeError("A writable model and an independent undo group are required.")
     with tempfile.TemporaryDirectory(prefix="t20-native-") as folder:
         path = Path(folder) / "in.txt"

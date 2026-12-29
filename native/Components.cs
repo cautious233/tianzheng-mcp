@@ -97,5 +97,27 @@ namespace T20Mcp
         {
             return Marshal.PtrToStringUni(ReadText(Checked(e, Text)));
         }
+
+        internal static Point3d TextPoint(Entity e)
+        {
+            var xyz = new double[3];
+            GetLocation(Checked(e, Text), xyz);
+            return new Point3d(xyz);
+        }
+
+        internal static double PaperHeight(Entity e) { return GetTextHeight(Checked(e, Text), 1); }
+
+        internal static void EditText(Entity e, string text, double height, Point3d point)
+        {
+            P obj = Checked(e, Text);
+            if (!e.IsWriteEnabled) throw new InvalidOperationException("Read-only text.");
+            if (TextContent(e) != text) TextValue(obj, text);
+            if (Math.Abs(PaperHeight(e) - height) > 1e-6) TextHeight(obj, height, 1);
+            if (TextPoint(e).DistanceTo(point) > Tol) TextLocation(obj, point.ToArray());
+            e.RecordGraphicsModified(true);
+            if (TextContent(e) != text || Math.Abs(PaperHeight(e) - height) > 1e-6 ||
+                TextPoint(e).DistanceTo(point) > Tol)
+                throw new InvalidOperationException("Text readback mismatch.");
+        }
     }
 }

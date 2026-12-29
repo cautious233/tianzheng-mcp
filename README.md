@@ -2,26 +2,33 @@
 
 通过标准 MCP stdio 控制 Windows 桌面上已打开的天正建筑。可在同一台电脑运行，也可以从 Mac 或 Linux 通过 SSH 调用。图纸留在 Windows 端，无需在 CAD 里点选轴线、输入折点或打开剖切对话框。
 
-**v1.3.0 · 60 个工具**　[安装与升级](#windows-安装与升级) · [示例参数](examples/linked-grid-section.json) · [真机验收](VALIDATION.md) · [第三方说明](THIRD_PARTY.md)
+**v1.4.0 · 73 个工具**　[安装与升级](#windows-安装与升级) · [改图与出图示例](examples/WORKFLOWS.md) · [真机验收](VALIDATION.md) · [第三方说明](THIRD_PARTY.md)
+
+这版新增 13 个工具，可在原图上改门型、翻转开门方向、按旧编号核对后批量改号，以及按模型空间窗口合订 PDF。升级时同时更新 Python 端与本地扩展，并重连 MCP。旧脚本要执行 `build_plan` 须明确传 `dry_run=false`。省略这个参数只预检。
 
 | 任务 | 现在可以做什么 |
 |---|---|
+| 门窗与门窗表 | 直墙开洞、调整尺寸和窗台高。原位修改编号、字高、显隐。选 7 种天正二维门型，单独换开启侧、左右手或一起镜像。统计分组、同号不同规格、宿主及净距异常。 |
+| 改图与校核 | 筛选顶层中英文文字，核对原文后成批修改天正单行文字。检查轴号、车位编号的双向关联和位置，保留句柄重排编号。 |
+| 批处理与出图 | 在同一次请求中把前一步的轴线或车位直接交给编号工具。按多个 WCS 窗口输出一份可混用图幅和比例的 PDF。 |
 | 轴线与轴号 | 建正交轴网，给已有直轴线或斜轴编号。移动、拉伸和转向时轴号跟随，支持两端同步改号及旧图迁移。 |
 | 连续剖切 | 按坐标创建一个天正连续剖切符，任意增删折点、改剖视方向和编号，原位编辑保留句柄。 |
 | 文字、车位和梁 | 直接创建天正单行文字和等截面梁。车位编号自动跟随矩形车位中心。 |
 | 多个天正实例 | 按已保存的活动图完整路径选定目标。重复路径、目标不匹配或 CAD 忙时停止，不自动切图。 |
 
-以上新增绘图能力使用随仓库提供的 Windows 进程内扩展。**从 1.2 升级也要安装扩展。** 适配范围为 AutoCAD 2024 x64 和下文列出的 T20 V9 内核。日常绘图走 COM、AutoLISP 和本地对象接口，无需模拟键鼠、图像识别或额外网络端口。
+以上绘图能力使用随仓库提供的 Windows 进程内扩展。适配范围为 AutoCAD 2024 x64 和下文列出的 T20 V9 内核。日常绘图走 COM、AutoLISP 和本地对象接口，无需模拟键鼠、图像识别或额外网络端口。
 
 ## 先试一张空白图
 
 在天正里保存一个空白 DWG，切到模型空间，调用 `tarch_status`。将 `sessions` 里目标图的 `full_name` 填入 `drawing`。再用 `native_status` 核实版本、进程号和 `rot`。所有示例的路径及句柄均需替换为本图实际值。
 
-把 [示例 JSON](examples/linked-grid-section.json) 整体作为 `build_plan` 的参数。默认 `dry_run=true` 只校验 13 步参数。确认地点与单位后改为 `false`，在空白图执行一次。
+1. 运行 `list_door_styles`，确认 `library_verified=true`。将 [18 步平面和车位](examples/linked-plan.json) 作为 `build_plan` 参数预检，确认坐标后改为 `dry_run=false` 执行一次。
+2. 在同一张图中按上述方式执行 [门型对照](examples/door-types.json)。运行 `opening_schedule` 核对 17 个洞口，运行 `audit_links` 核对 6 条轴线和 7 个车位。只核对平面部分时给门窗表加 `window=[[-5880,-5210],[17880,11590]]`。
+3. 先用 `list_plot_media` 确认本机纸张。把 [三页合订参数](examples/plot-sheets.json) 交给 `export_sheets`，替换路径并预检，核对无误再传 `apply=true`。第一张 A2 比例 1∶40，后两张 A3 比例 1∶50。
 
-![空白图实测出图，左侧和下侧为天正轴号，中央为一个八点连续剖切符](examples/linked-grid-section.png)
+![天正实机出图，单扇门、双扇门、卷帘门和四种镜像方向](examples/door-types.png)
 
-实测生成 7 根轴线、7 个原生轴号、10 段天正墙、8 个门窗及 1 个连续剖切符。墙在交接处自动分段。示例展示轴号和折剖，门窗沿用当前天正样式。此图的默认门平面符号为单线，未显示平开弧，核图时请同时检查 `display_warning`。
+要单独试八点折剖，可在另一张空白图执行 [13 步轴网示例](examples/linked-grid-section.json)，查看 [历史出图](examples/linked-grid-section.png)。未指定 `door_style` 的门沿用当时的天正样式，可能是卷帘门。图中单线符号需结合 `plan_symbol`、`display_warning` 和实际图面判断。
 
 ## 轴号联动
 
@@ -99,11 +106,11 @@
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install "mcp>=1,<2" "pywin32>=306" "jsonschema>=4"
+.\.venv\Scripts\python.exe -m pip install "mcp>=1,<2" "pywin32>=306" "jsonschema>=4" "pypdf>=6.21.4,<7"
 .\.venv\Scripts\python.exe native\install.py --check
 ```
 
-隔离公网的工作站可在其他电脑备好同版本 Windows x64 的 wheels，传入后用 `pip install --no-index --find-links <wheel目录> "mcp>=1,<2" "pywin32>=306" "jsonschema>=4"`。编译和绘图不要求 CAD 访问公网。
+隔离公网的工作站可在其他电脑备好同版本 Windows x64 的 wheels，传入后用 `pip install --no-index --find-links <wheel目录> "mcp>=1,<2" "pywin32>=306" "jsonschema>=4" "pypdf>=6.21.4,<7"`。编译和绘图不要求 CAD 访问公网。
 
 `--check` 只检查前置条件。默认目录为 `C:\Program Files\Autodesk\AutoCAD 2024` 和 `C:\Tangent\TArchT20V9`。自定义安装可传 `--acad` 及 `--t20`，安装命令也要传相同参数。自定义天正目录另需给桌面工作进程设置 Windows 用户环境变量 `TARCH_T20_HOME`，重新登录后生效。
 
@@ -158,16 +165,17 @@ py -3.12 -m venv .venv
 | 类别 | 工具 |
 |---|---|
 | 连接和通用操作 | `tarch_status` · `native_status` · `zoom_extents` · `eval_lisp` |
-| 查图和校核 | `list_entities` · `entity_type_histogram` · `list_tianzheng_entities` · `inspect_entity` · `list_block_entities` · `measure_entity` · `audit_drawing` |
-| 轴网和轴号 | `axis_create` · `create_custom_axis_grid` · `number_axes` · `axis_bind` · `axis_update` · `axis_links` · `sync_axes` |
+| 查图和校核 | `list_entities` · `entity_type_histogram` · `list_tianzheng_entities` · `inspect_entity` · `list_block_entities` · `measure_entity` · `audit_drawing` · `audit_links` |
+| 轴网和轴号 | `axis_create` · `create_custom_axis_grid` · `number_axes` · `axis_bind` · `axis_update` · `axis_links` · `sync_axes` · `renumber_axes` |
 | 墙柱及门窗 | `wall_create` · `wall_create_rect` · `get_wall_width` · `set_wall_width` · `column_create` · `column_create_grid` · `door_insert` · `window_insert` · `refresh_opening_width` |
+| 门窗表和原位修改 | `opening_schedule` · `opening_update` · `list_door_styles` · `edit_opening_symbols` |
 | 房间 | `room_detect` · `room_create` · `read_rooms` |
 | 梁板和交通构件 | `beam_create` · `slab_create` · `stair_create` · `stair_display` · `step_create` · `ramp_create` · `balcony_create` |
-| 文字及标注 | `native_text` · `text_create` · `dimension_create` · `native_leader` · `native_elevation` · `native_index` · `native_section` · `read_section` |
-| 车位 | `create_parking_spaces` · `number_parking_spaces` · `parking_links` |
+| 文字及标注 | `native_text` · `text_create` · `find_text` · `edit_native_text` · `dimension_create` · `native_leader` · `native_elevation` · `native_index` · `native_section` · `read_section` · `edit_section` |
+| 车位 | `create_parking_spaces` · `number_parking_spaces` · `parking_links` · `renumber_parking_spaces` · `sync_parking` |
 | 图层 | `layer_create` · `list_layers` · `ensure_layers` · `set_entity_layer` |
 | 模板 | `scan_templates` · `clone_from_template` · `register_opening_template` · `list_opening_templates` |
-| 批量和出图 | `preview_natural_language` · `build_plan` · `list_plot_devices` · `export_pdf` |
+| 批量和出图 | `preview_natural_language` · `build_plan` · `list_plot_devices` · `list_plot_media` · `export_pdf` · `export_sheets` |
 
 ### 操作边界
 
@@ -176,7 +184,8 @@ py -3.12 -m venv .venv
 - **文字与构件**　`native_text` 默认直接创建天正单行文字，纸面字高 3.5 mm。传 `template_handle` 可复制本图文字。旧 `text_create` 保持生成 CAD TEXT。矩形柱仍使用仓库内的 `src/rect_column_t20.dwg` 作为原生种子。水平等截面梁默认直接建模，`use_template=true` 才使用 `src/beam_1000_t20.dwg`。楼板支持无自交单轮廓，不含洞。`stair_create` 支持直跑、双跑折返及 U 形三跑，`stair_display` 可改三跑整梯的楼层表达、两侧扶手和上下箭头。台阶、坡道、阳台沿用天正当前参数。
 - **门窗**　按直墙轴线上的洞口中心点插入，回读墙和门窗的双向关联、位置、宽高和窗台高。`plan_symbol` 返回实际平面样式，`plan_extents_xy` 为 WCS 包围框跨度。跨度接近零时给出提醒。斜放、带标注的符号仍应直接看图。模板复制后的宽度回读无法证明已正确开洞，可用 `audit_drawing` 复核。
 - **车位**　`create_parking_spaces` 返回闭合 PKNG 多段线句柄。按希望编号的顺序传给 `number_parking_spaces`，可给 `prefix`、`start`、`digits`、`height`。生成随矩形车位居中的天正文字。`parking_links` 可核对位置。仅支持 Z=0、无圆弧的闭合矩形，不检查规划与消防指标。
-- **出图**　`export_pdf` 使用当前布局和 DWG To PDF.pc3，要求尚未存在的本地 PDF 路径，会调整打印设置。请另核内容、样式和范围。`audit_drawing` 只检查部分对象关系和参数。
+- **改图**　新版批量改号、文字、剖切、门窗编辑及车位同步均默认预览。核对句柄、旧值及范围后传 `apply=true`。预览同意后若图面有变动，请重新预览。新编辑工具单独调用，不能塞进 `build_plan` 绕过确认。
+- **出图**　`export_pdf` 默认直接按模型空间全图输出一页，`export_sheets` 默认只预检，传 `apply=true` 后按窗口顺序合订。两者默认用临时打印配置、DWG To PDF.pc3 和本地新文件。打印可能触发 CAD 保存提示，工具保留修改状态且不代为保存。仅 `export_pdf` 传 `use_layout=true` 时走旧 COM 路径，可能改动当前布局打印设置并打开阅读器。
 - **预览与测试**　`preview_natural_language` 只解析指令。支持范围以 MCP 的 `tools/list` 为准。安装依赖后可在仓库根目录运行离线测试。
 
 ```powershell

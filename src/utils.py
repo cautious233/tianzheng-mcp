@@ -1,83 +1,60 @@
-"""天正 T30 MCP — COM 连接层 (gencache.EnsureDispatch + LISP 桥接)"""
-import pythoncom, time, ctypes, os, logging
-from ctypes import wintypes
-from win32com.client import gencache
+"""Small desktop actions restricted to the already verified T20 session."""
+import re
 
-logger = logging.getLogger("tarch-mcp")
-
-_user32 = ctypes.windll.user32
+from t20_openings import evaluate, wait_for_idle
 
 
-_acad, _hwnd, _ok = None, None, False
+def set_current_layer(doc, name, color=7):
+    if (not name.strip() or name.strip() != name or len(name) > 255
+            or re.search(r'[<>/\\":;?*|,=\x00-\x1f]', name)
+            or type(color) is not int or not 1 <= color <= 255):
+        raise ValueError("Supply a valid layer name and an ACI colour from 1 to 255.")
+    if doc.ReadOnly or doc.GetVariable("TILEMODE") != 1:
+        raise RuntimeError("Open a writable model-space drawing.")
+    previous = doc.ActiveLayer
+    layer = next((item for item in doc.Layers if item.Name.casefold() == name.casefold()), None)
+    created = layer is None
+    if not created and (layer.Freeze or layer.Lock or not layer.LayerOn):
+        raise ValueError("The requested layer is locked, frozen or off.")
+    old = None if created else layer.color
+    doc.StartUndoMark()
+    try:
+        if created:
+            layer = doc.Layers.Add(name)
+        layer.color = color
+        doc.ActiveLayer = layer
+        if doc.ActiveLayer.ObjectID != layer.ObjectID or layer.color != color:
+            raise RuntimeError("Layer or colour did not round-trip.")
+        return {"success":True, "created":created, "name":layer.Name, "color":layer.color}
+    except Exception as failure:
+        if layer is not None:
+            try:
+                doc.ActiveLayer = previous
+                if created:
+                    layer.Delete()
+                else:
+                    layer.color = old
+            except Exception as restore:
+                raise RuntimeError("Layer recovery unverified. Inspect the active drawing: "
+                                   + str(restore)) from failure
+        raise
+    finally:
+        doc.EndUndoMark()
 
-def init_com():
-    global _acad, _hwnd, _ok
-    if _ok and _acad: return _acad
-    pythoncom.CoInitialize()
-    for pid in ["AutoCAD.Application.24","AutoCAD.Application.25","AutoCAD.Application.26","AutoCAD.Application"]:
-        try:
-            _acad = gencache.EnsureDispatch(pid)
-            _hwnd = _user32.FindWindowW(None, _acad.Caption)
-            _ok = True; return _acad
-        except: continue
-    raise ConnectionError("AutoCAD 未连接 — 管理员运行 + 确认已启动")
 
-def ensure_ready(n=5):
-    app = init_com()
-    for _ in range(n):
-        try:
-            if app.GetAcadState().IsQuiescent: return True
-        except: pass
-        time.sleep(0.3)
-    raise RuntimeError("CAD busy; finish the current command first.")
-
-def lisp_eval(code: str, timeout=1.5) -> str:
-    """执行 LISP 代码, 结果写入临时文件 → 返回文件内容"""
-    app = init_com(); ensure_ready()
-    doc = app.ActiveDocument
-    tmp = doc.GetVariable("TEMPPREFIX")
-    out = os.path.join(tmp, "tarch_mcp_result.txt")
-    lp = out.replace("\\", "/")
-    if os.path.exists(out):
-        try: os.remove(out)
-        except: pass
-    wrapped = (f'(progn (setq r (progn {code})) '
-               f'(setq f (open "{lp}" "w")) '
-               f'(if r (progn (princ r f) (close f)) (progn (write-line "NIL" f) (close f))))')
-    doc.SendCommand(wrapped + "\n")
-    time.sleep(timeout)
-    if os.path.exists(out):
-        try:
-            with open(out, "r", encoding="utf-8", errors="replace") as f: return f.read().strip()
-        except: pass
-    return None
-
-def lisp_write_file(code: str, filename="tarch_data.txt", timeout=1.0) -> str:
-    """执行 LISP, LISP 自己写文件, Python 读取。支持多行输出。"""
-    app = init_com(); ensure_ready()
-    doc = app.ActiveDocument
-    tmp = doc.GetVariable("TEMPPREFIX")
-    out = os.path.join(tmp, filename); lp = out.replace("\\", "/")
-    if os.path.exists(out):
-        try: os.remove(out)
-        except: pass
-    doc.SendCommand(code + "\n")
-    time.sleep(timeout)
-    if os.path.exists(out):
-        try:
-            with open(out, "r", encoding="utf-8", errors="replace") as f: return f.read()
-        except: pass
-    return None
-
-def send_cmd(cmd: str, timeout=1.0):
-    init_com(); ensure_ready()
-    init_com().ActiveDocument.SendCommand(cmd + "\n")
-    time.sleep(timeout)
-
-def get_doc():
-    ensure_ready(); return init_com().ActiveDocument
-
-def check_tarch() -> dict:
-    """检测天正 T30 是否加载"""
-    result = lisp_eval('(if (member "tch_kernel.arx" (arx)) "T30" (findfile "DWALL.lsp"))')
-    return {"tarch_loaded": result is not None and len(result) > 0, "detail": result or "NONE"}
+def simple_tool(app, doc, name, args):
+    if int(app.ActiveDocument.HWND) != int(doc.HWND):
+        raise RuntimeError("The active document changed.")
+    if name == "layer_create":
+        return set_current_layer(doc, args["name"], args.get("color", 7))
+    if name == "zoom_extents":
+        app.ZoomExtents()
+        wait_for_idle(doc)
+        return {"success":True, "message":"缩放到全图"}
+    if name == "eval_lisp":
+        # Explicitly trusted, arbitrary Lisp. Never use a shared result file.
+        code = args["code"]
+        if "\x00" in code or "\r" in code or "\n" in code:
+            raise ValueError("Use a single-line expression or a typed tool.")
+        return {"success":True, "result":evaluate(doc, "(progn " + code + ")")}
+    raise ValueError("Unknown tool: " + name)

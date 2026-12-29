@@ -62,7 +62,8 @@ def submit(name, args):
     temp.write_text(json.dumps(request, allow_nan=False), encoding="utf-8")
     os.replace(temp, folder / "request.json")
     task.Run(job)
-    deadline = time.monotonic() + (600 if name in {"build_plan","room_detect","number_axes"} else 150)
+    deadline = time.monotonic() + (1800 if name == "export_sheets" else
+                                   600 if name in {"build_plan","room_detect","number_axes"} else 150)
     result = folder / "result.json"
     while not result.exists():
         if time.monotonic() > deadline:
@@ -129,7 +130,7 @@ def run_in_desktop(name, args):
             sessions.append(dict(pid=pid, kernel=kernel, acad_version=app.Version,
                                  drawing=doc.Name if doc else None, full_name=doc.FullName if doc else None))
         missing = sorted(_window_pids() - found.keys())
-        detail = {"version":"1.3.0", "gui_fallback":False, "sessions":sessions,
+        detail = {"version":"1.4.0", "gui_fallback":False, "sessions":sessions,
                   "unregistered_pids":missing, "tarch_loaded":bool(found)}
         if len(sessions)==1:
             detail.update(sessions[0])
@@ -148,9 +149,10 @@ def run_in_desktop(name, args):
     if len(found)!=1:
         raise RuntimeError("No unique COM session for this operation. Read tarch_status.")
     pid, (app, hwnd, kernel) = next(iter(found.items()))
+    if not app.Documents.Count:
+        raise RuntimeError("No active document. Read tarch_status.")
     if not app.GetAcadState().IsQuiescent:
         raise RuntimeError("AutoCAD is busy. Finish its current command before retrying.")
-    utils._acad, utils._hwnd, utils._ok = app, hwnd, True
     doc = app.ActiveDocument
     def execute(tool, params):
         addons.check_target(app.ActiveDocument,args["drawing"])
@@ -164,7 +166,16 @@ def run_in_desktop(name, args):
 
 def route(name, args, app, doc):
     if name not in addons.TOOLS and "drawing" in args:
-        addons.check_target(doc,args["drawing"])
+        addons.check_target(doc, args["drawing"], writable=name != "list_entities")
+    if name == "list_entities":
+        from t20_openings import evaluate
+        import re
+        kind = args.get("entity_type", "TCH_WALL")
+        if not re.fullmatch(r"[A-Za-z0-9_*,.-]{1,120}", kind):
+            raise ValueError("Expected a DXF type filter.")
+        count = evaluate(doc, f"""((lambda (/ s)
+          (if (setq s (ssget "_X" '((0 . "{kind}")))) (itoa (sslength s)) "0")))""")
+        return {"success":True,"entity_type":kind,"count":int(count)}
     if name in addons.TOOLS:
         return addons.invoke(name, args, app, doc)
     if name in {"wall_create", "wall_create_rect"}:
@@ -179,7 +190,7 @@ def route(name, args, app, doc):
     if name in {"stair_create", "room_detect", "room_create", "beam_create", "slab_create"}:
         from t20_structure import draw
         return draw(name, args, doc)
-    return server._dispatch(name, args)
+    return utils.simple_tool(app, doc, name, args)
 
 
 def worker(job):

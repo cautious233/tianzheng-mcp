@@ -12,7 +12,8 @@ import uuid
 import xml.etree.ElementTree as ET
 
 SOURCE = Path(__file__).resolve().parent
-COMPONENTS = ("Bridge.cs", "Binding.cs", "Components.cs", "Kernel.cs", "Links.cs", "Parking.cs", "Plugin.cs")
+COMPONENTS = ("Bridge.cs", "Binding.cs", "Components.cs", "Kernel.cs", "Links.cs",
+              "Parking.cs", "Plugin.cs", "Revision.cs", "Survey.cs", "Publish.cs", "Openings.cs")
 REFERENCES = ("acdbmgd.dll", "acmgd.dll", "accoremgd.dll")
 MANIFEST = "PackageContents.xml"
 UPGRADE = "{AB340983-4D71-4F76-8B45-12997BF55FB7}"

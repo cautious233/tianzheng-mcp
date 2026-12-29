@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 import time
 from typing import Any
 
@@ -136,6 +137,29 @@ def _set_layout_for_plot(lay: Any, config: str, media: str | None,
         pass
 
 
+@contextmanager
+def foreground_plot(doc):
+    """Restore both application-level controls even if the plotter raises."""
+    previous = doc.GetVariable("BACKGROUNDPLOT")
+    plot = doc.Plot
+    quiet = plot.QuietErrorMode
+    try:
+        if previous != 0:
+            doc.SetVariable("BACKGROUNDPLOT", 0)
+        if doc.GetVariable("BACKGROUNDPLOT") != 0:
+            raise AcadError("Foreground plotting unavailable.")
+        plot.QuietErrorMode = True
+        yield plot
+    finally:
+        try:
+            plot.QuietErrorMode = quiet
+        finally:
+            if previous != 0:
+                doc.SetVariable("BACKGROUNDPLOT", previous)
+            if doc.GetVariable("BACKGROUNDPLOT") != previous:
+                raise AcadError("Check BACKGROUNDPLOT: restoration failed.")
+
+
 def _export_impl(spec: dict[str, Any]) -> dict[str, Any]:
     path = os.path.abspath(os.path.expanduser(spec["path"]))
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -168,14 +192,12 @@ def _export_impl(spec: dict[str, Any]) -> dict[str, Any]:
                                      spec.get("plot_type", "extents"),
                                      spec.get("plot_style")),
         attempts=8, delay=1.0, label="set layout for plot")
-    try:
-        doc.Plot.QuietErrorMode = True
-    except Exception:  # noqa: BLE001
-        pass
-
-    call_with_retry(lambda: doc.Plot.PlotToFile(path, config), attempts=8, delay=1.0,
-                    label="PlotToFile")
-    waited = wait_for_file(path, timeout=float(spec.get("timeout", 60.0)))
+    with foreground_plot(doc) as plot:
+        ok = call_with_retry(lambda: plot.PlotToFile(path, config), attempts=8, delay=1.0,
+                             label="PlotToFile")
+        if ok is False:
+            raise AcadError("PlotToFile rejected the print job.")
+        waited = wait_for_file(path, timeout=float(spec.get("timeout", 60.0)))
     if not waited["exists"]:
         raise AcadError(
             f"PlotToFile 已返回，但 {int(waited['waited_ms'])} ms 内没有生成文件：{path}"
